@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1115">
+<title>KAIROS</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --fg:#e8eaf0; --mute:#8b92a3; --acc:#6ea8ff; --bad:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.4 system-ui,sans-serif; padding:16px; max-width:640px; margin-inline:auto; }
+  h1 { font-size:1.1rem; letter-spacing:.2em; margin:0 0 12px; }
+  section { margin-bottom:20px; }
+  button, input, select { font:inherit; color:inherit; background:var(--card); border:2px solid #2a2f3a; border-radius:12px; padding:14px; min-height:52px; width:100%; }
+  button { cursor:pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid var(--acc); }
+  #wake { background:#f5b800; color:#111; font-size:1.8rem; font-weight:700; min-height:110px; margin-bottom:16px; border:0; }
+  #grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
+  #grid button { text-align:left; display:flex; gap:10px; align-items:center; }
+  #grid b { font-size:1.4rem; width:1.5ch; }
+  #grid button.on { border-color:var(--acc); background:#1f2c44; }
+  form { display:grid; gap:10px; }
+  #status { color:var(--mute); min-height:1.4em; }
+  #status.err { color:var(--bad); }
+  video { width:96px; border-radius:8px; display:block; margin-top:8px; }
+  label.row { display:flex; gap:10px; align-items:center; }
+  label.row input { width:auto; min-height:0; }
+  a { color:var(--acc); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<h1>KAIROS</h1>
+<p style="color:var(--mute);margin:-8px 0 12px;font-size:.8rem">Keeps An Intelligent Record Of Self</p>
+
+<section id="settings" hidden>
+  <form id="settingsForm">
+    <label>Apps Script /exec URL <input id="url" type="url" required autocomplete="off"></label>
+    <label>Token <input id="token" type="password" required autocomplete="off"></label>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
+<section id="main" hidden>
+  <button id="wake" type="button">I'm awake ☀️</button>
+  <div id="grid" role="group" aria-label="Current activity"></div>
+</section>
+
+<section id="expenseSec" hidden>
+  <h2 style="font-size:1rem">Expense</h2>
+  <form id="expense">
+    <input id="amt" inputmode="decimal" placeholder="Amount" aria-label="Amount" required>
+    <select id="cat" aria-label="Category">
+      <option value="">Auto category</option>
+      <option>FOOD</option><option>TRANSPORT</option><option>EDUCATION</option>
+      <option>HEALTH</option><option>SHOPPING</option><option>MISCALLENEOUS</option>
+    </select>
+    <input id="note" maxlength="80" placeholder="Note / merchant" aria-label="Note or merchant">
+    <button type="submit">Add expense</button>
+  </form>
+</section>
+
+<section id="camSec" hidden>
+  <label class="row"><input id="cam" type="checkbox"> Focus check (camera)</label>
+  <video id="vid" muted playsinline hidden></video>
+  <div id="camText" style="color:var(--mute)"></div>
+</section>
+
+<p id="status" role="status"></p>
+<p><a href="#" id="showSettings">settings</a></p>
+
+<script>
+const $ = id => document.getElementById(id);
+const store = { get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+                set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+let LEGEND = [], timer;
+
+function say(msg, err) { $('status').textContent = msg; $('status').className = err ? 'err' : ''; }
+
+async function api(body) {
+  const url = store.get('url'), token = store.get('token');
+  const r = body
+    ? await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...body, token }) })
+    : await fetch(url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token));
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || 'failed');
+  return j;
+}
+
+function render(s) {
+  if (s.legend) LEGEND = s.legend;
+  $('wake').hidden = s.effective !== 0;
+  const g = $('grid'); g.textContent = '';
+  LEGEND.forEach((label, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = i === s.effective ? 'on' : '';
+    b.setAttribute('aria-pressed', i === s.effective);
+    const n = document.createElement('b'); n.textContent = i;
+    const t = document.createElement('span'); t.textContent = label;
+    b.append(n, t);
+    b.onclick = () => post({ type: 'set', code: i });
+    g.append(b);
+  });
+  say('Now: ' + s.label);
+}
+
+async function refresh() { try { render(await api()); } catch (e) { say(e.message, true); } }
+async function post(body) {
+  try { render({ ...(await api(body)), legend: LEGEND }); await refresh(); } catch (e) { say(e.message, true); }
+}
+
+function show() {
+  const ok = store.get('url') && store.get('token');
+  $('settings').hidden = ok && !show.force; $('main').hidden = $('expenseSec').hidden = $('camSec').hidden = !ok;
+  clearInterval(timer);
+  if (ok) { refresh(); timer = setInterval(refresh, 60000); }
+}
+$('showSettings').onclick = e => { e.preventDefault(); show.force = true; $('settings').hidden = false; $('url').value = store.get('url'); };
+$('settingsForm').onsubmit = e => { e.preventDefault(); store.set('url', $('url').value.trim()); store.set('token', $('token').value.trim()); show.force = false; show(); };
+$('wake').onclick = () => post({ type: 'wake' });
+$('expense').onsubmit = async e => {
+  e.preventDefault();
+  const amount = parseFloat($('amt').value.replace(',', '.'));
+  if (!isFinite(amount) || amount <= 0) return say('Bad amount', true);
+  await post({ type: 'expense', amount, category: $('cat').value || undefined, merchant: $('note').value });
+  $('amt').value = $('note').value = '';
+};
+
+// Camera focus check. No images leave the device: frames are analysed locally by coco-ssd
+// in the browser; only the boolean "phone seen" is sent to the server.
+let camTimer, stream, model, lastPhone = null;
+const load = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.append(s); });
+async function check() {
+  try {
+    const preds = await model.detect($('vid'));
+    const phone = preds.some(p => p.class === 'cell phone' && p.score > 0.5);
+    $('camText').textContent = 'Last check ' + new Date().toLocaleTimeString() + ': ' + (phone ? 'phone seen' : 'no phone');
+    if (phone !== lastPhone) { lastPhone = phone; await post({ type: 'camera', phone }); }
+  } catch (e) { say(e.message, true); }
+}
+$('cam').onchange = async () => {
+  if (!$('cam').checked) {
+    clearInterval(camTimer); if (stream) stream.getTracks().forEach(t => t.stop());
+    $('vid').hidden = true; $('camText').textContent = ''; lastPhone = null; return;
+  }
+  try {
+    $('camText').textContent = 'Loading model...';
+    if (!model) {
+      await load('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs');
+      await load('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd');
+      model = await cocoSsd.load();
+    }
+    stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    $('vid').srcObject = stream; $('vid').hidden = false; await $('vid').play();
+    check(); camTimer = setInterval(check, 60000);
+  } catch (e) { $('cam').checked = false; $('camText').textContent = ''; say('Camera: ' + e.message, true); }
+};
+show();
+</script>
+</body>
+</html>
