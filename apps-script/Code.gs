@@ -473,6 +473,19 @@ function installTriggers() {
   ScriptApp.newTrigger('importDbsEmails').timeBased().everyMinutes(15).create();
 }
 
+// Creates a tracker tab with its header row if it is missing (true if it did). An existing tab only gets the columns it lacks.
+function _ensureTab(name, headers) {
+  var sh = _ss().getSheetByName(name), made = !sh;
+  if (made) sh = _ss().insertSheet(name);
+  var have = sh.getMaxColumns();
+  if (have < headers.length) sh.insertColumnsAfter(have, headers.length - have);
+  if (!made) return false;
+  sh.getRange(1, 1, 1, headers.length).setNumberFormat('@').setFontWeight('bold').setValues([headers]); // '@' (text): Sheets would turn "12am" into a time
+  sh.getRange(2, 1, 366, 1).setNumberFormat('ddd, d mmm yy');
+  sh.setFrozenRows(1);
+  return true;
+}
+
 // Copies both tracker tabs and the dashboard (if they hold anything) before setupYear clears them. Never overwrites an earlier copy.
 function _archive(year) {
   var t = _sheet(TIME_SHEET), x = _sheet(EXP_SHEET), ss = _ss();
@@ -499,6 +512,11 @@ function setupYear(year) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
+    var hours = [];
+    for (var h = 0; h < 24; h++) hours.push((h % 12 || 12) + (h < 12 ? 'am' : 'pm'));
+    _ensureTab(TIME_SHEET, ['DATE'].concat(hours, ['NOTES', 'LEGEND', '']));
+    if (_ensureTab(EXP_SHEET, ['DATE'].concat(CATEGORIES, ['TOTAL', 'NOTES'])))
+      _sheet(EXP_SHEET).getRange(2, 8, 366, 1).setFormulaR1C1('=IF(COUNT(RC[-6]:RC[-1]),SUM(RC[-6]:RC[-1]),"")');
     _archive(year);
     SpreadsheetApp.flush();
     var n = ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0) ? 366 : 365;

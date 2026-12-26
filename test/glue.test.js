@@ -13,7 +13,7 @@ function world() {
   const A1 = a => { const m = a.match(/^([A-Z]+)(\d+)$/); return [Number(m[2]), [...m[1]].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0)]; };
 
   function sheet(name) {
-    const sh = { name, cells: new Map(), notes: new Map(), merges: [] };
+    const sh = { name, cells: new Map(), notes: new Map(), merges: [], cols: 26 };
     const key = (r, c) => r + ',' + c;
     const last = () => Math.max(0, ...[...sh.cells.keys()].map(k => Number(k.split(',')[0])));
     const get = (r, c) => { const v = sh.cells.get(key(r, c)); return typeof v === 'function' ? v() : v === undefined ? '' : v; }; // a function stands for a formula
@@ -31,6 +31,8 @@ function world() {
         getValue: () => get(row, col), getValues: () => grid(get), getDisplayValue: () => String(get(row, col)), getDisplayValues: () => grid((r, c) => String(get(r, c))),
         setValue: v => set(row, col, v), setValues: vs => each((r, c) => set(r, c, vs[r - row][c - col])),
         setFormula: f => { const m = f.match(/CURRENCY:(\w{3})SGD/); w.writes++; sh.cells.set(key(row, col), w.rates[m[1]] || '#N/A'); },
+        setFormulaR1C1: f => { w.writes++; each((r, c) => sh.cells.set(key(r, c), f)); },
+        setNumberFormat() { return this; }, setFontWeight() { return this; },
         clearContent: () => each((r, c) => sh.cells.delete(key(r, c))),
         getNotes: () => grid((r, c) => sh.notes.get(key(r, c)) || ''), setNotes: ns => each((r, c) => sh.notes.set(key(r, c), ns[r - row][c - col])),
         clearNote: () => each((r, c) => sh.notes.delete(key(r, c))),
@@ -41,16 +43,20 @@ function world() {
       sh, get, set, range,
       getName: () => sh.name, setName: n => { sh.name = n; return api; },
       getRange: (a, b, c, d) => {
-        if (typeof a !== 'string') return range(a, b, c, d);
-        const [from, to] = a.split(':').map(A1);
-        return range(from[0], from[1], to ? to[0] - from[0] + 1 : 1, to ? to[1] - from[1] + 1 : 1);
+        if (typeof a === 'string') {
+          const [from, to] = a.split(':').map(A1);
+          [a, b, c, d] = [from[0], from[1], to ? to[0] - from[0] + 1 : 1, to ? to[1] - from[1] + 1 : 1];
+        }
+        if (b + (d || 1) - 1 > sh.cols) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
+        return range(a, b, c, d);
       },
+      getMaxColumns: () => sh.cols, insertColumnsAfter: (after, howMany) => { sh.cols += howMany; }, setFrozenRows() {},
       getLastRow: last, getMaxRows: () => 400,
       getDataRange: () => range(1, 1, last(), Math.max(...[...sh.cells.keys()].map(k => Number(k.split(',')[1])))),
       appendRow: vs => { const r = last() + 1; vs.forEach((v, j) => set(r, j + 1, v)); },
       copyTo: () => {
         const copy = sheet('Copy of ' + sh.name);
-        copy.sh.cells = new Map(sh.cells); copy.sh.notes = new Map(sh.notes); w.tabs.push(copy);
+        copy.sh.cells = new Map(sh.cells); copy.sh.notes = new Map(sh.notes); copy.sh.cols = sh.cols; w.tabs.push(copy);
         return copy;
       },
     };
@@ -294,5 +300,23 @@ assert.strictEqual(w.tab('TIME TRACKER 2028').get(2, 2), 3);
 assert.strictEqual(w.tab('TIME TRACKER 2028 (2)').get(2, 2), 4);
 assert.strictEqual(w.tab('TIME TRACKER 2027').get(70, 2), 7);
 assert.strictEqual(w.locks, 0);
+
+// setupYear builds the tracker tabs on an empty spreadsheet, and only widens a hand-made one
+w = world(); w.tabs.length = 0;
+w.gs.setupYear(2027);
+w.time = w.tab('TIME TRACKER'); w.exp = w.tab('EXPENDATURE TRACKER');
+assert.deepStrictEqual([1, 2, 14, 25, 26, 27].map(c => w.time.get(1, c)), ['DATE', '12am', '12pm', '11pm', 'NOTES', 'LEGEND']);
+assert.strictEqual(w.time.get(11, 28), 'Wasted');
+assert.deepStrictEqual(w.exp.getRange(1, 1, 1, 9).getValues()[0], ['DATE', 'FOOD', 'TRANSPORT', 'EDUCATION', 'HEALTH', 'SHOPPING', 'MISCALLENEOUS', 'TOTAL', 'NOTES']);
+const total = '=IF(COUNT(RC[-6]:RC[-1]),SUM(RC[-6]:RC[-1]),"")';
+assert.deepStrictEqual([w.exp.get(2, 8), w.exp.get(367, 8)], [total, total]);
+w.gs.setupYear(2027); // still empty: nothing to archive
+assert.ok(!w.tabs.some(t => / 20\d\d/.test(t.getName())));
+w.post({ type: 'set', code: 3 }); w.Clock.t += 10 * MIN; w.gs.tick();
+assert.strictEqual(w.hour(12), 3);
+w.post({ type: 'expense', amount: 4.5, category: 'FOOD', id: 'f' });
+assert.strictEqual(w.food(), 4.5);
+w = world(); w.time.set(1, 2, 'midnight'); w.gs.setupYear(2027);
+assert.deepStrictEqual([w.time.getMaxColumns(), w.time.get(1, 2)], [28, 'midnight']);
 
 console.log('all glue tests passed');
