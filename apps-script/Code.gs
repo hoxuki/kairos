@@ -160,13 +160,14 @@ function daySummary(hours, plan) {
 
 // ---------- Apps Script glue ----------
 function _props() { return PropertiesService.getScriptProperties(); }
-function _load() {
-  var raw = _props().getProperty('STATE');
+function _load(raw) {
+  if (raw === undefined) raw = _props().getProperty('STATE');
   return raw ? JSON.parse(raw) : { base: 0, override: null, overrideSource: null, phoneApp: null };
 }
 function _save(s) { _props().setProperty('STATE', JSON.stringify(s)); }
 function _ss() { return SpreadsheetApp.getActiveSpreadsheet(); }
-function _tz() { return _ss().getSpreadsheetTimeZone(); }
+var _tzMemo; // globals live for one execution only
+function _tz() { return _tzMemo || (_tzMemo = _ss().getSpreadsheetTimeZone()); }
 function _sheet(name) {
   var sh = _ss().getSheetByName(name);
   if (!sh) throw new Error('No tab named "' + name + '". Tabs found: ' +
@@ -186,9 +187,10 @@ function _retry(x) { console.error(x); return { ok: false, error: String((x && x
 function doGet(e) {
   var p = (e && e.parameter) || {};
   try {
-    if (!_authed(p.token)) return _out({ ok: false, error: 'unauthorized' });
-    var v = _view(_load());
-    if (p.today === '1') v.today = _today();
+    var props = _props().getProperties();
+    if (!props.TOKEN || p.token !== props.TOKEN) return _out({ ok: false, error: 'unauthorized' });
+    var v = _view(_load(props.STATE || null));
+    if (p.today === '1') v.today = _today(props.TIMETABLE || '');
     return _out(v);
   } catch (x) { return _out(_retry(x)); }
 }
@@ -251,25 +253,29 @@ function _handle(d) {
   else return bad('bad type');
 
   var n = applyEvent(s, ev);
-  // LOG is written before STATE everywhere: if a write fails, the retry still sees a change and redoes both.
+  // Sheets are written (and flushed) before STATE everywhere: if a write fails, the retry still sees a change and redoes both.
   if (ev.type === 'set' && ev.t < now - 60000) { // replayed offline tap
-    if (ev.t === s.baseT && s.base === ev.code) { _writeRecent(ev.t); return _view(s); } // already applied; finish the grid
+    if (ev.t === s.baseT && s.base === ev.code) { _fill(ev.t); return _view(s); } // already applied; finish the grid
     if (ev.t < (s.baseT || 0)) { // something newer was chosen since: history only
-      _log({ base: ev.code, override: null }, 'set', 'offline', new Date(ev.t));
-      _writeRecent(ev.t);
+      _fill(ev.t, [{ t: ev.t, code: ev.code }]);
+      _log({ base: ev.code, override: null }, 'set', 'offline', ev.t);
       return _view(s);
     }
-    _log(n, 'set', 'offline', new Date(ev.t));
-    _log(n, 'set', 'offline'); // again at now, so override rows logged in between don't win afterwards
+    _fill(ev.t, [{ t: ev.t, code: ev.code }, { t: now, code: ev.code }]);
+    _log(n, 'set', 'offline', ev.t);
+    _log(n, 'set', 'offline', now); // again at now, so override rows logged in between don't win afterwards
+    SpreadsheetApp.flush();
     _save(n);
-    _writeRecent(ev.t);
     return _view(n);
   }
   var changed = ev.type === 'set' || _eff(n) !== _eff(s); // tapping the same activity again renews it (STALE_H)
   if (!changed && ['base', 'override', 'overrideSource', 'phoneApp'].every(function (k) { return n[k] == s[k]; })) return _view(s);
-  if (changed) _log(n, ev.type, note);
+  if (changed) {
+    _fill(now, [{ t: now, code: _eff(n) }]); // today only; the hourly tick settles yesterday
+    _log(n, ev.type, note, now);
+    SpreadsheetApp.flush();
+  }
   _save(n);
-  if (changed) _writeRecent();
   return _view(n);
 }
 
@@ -279,14 +285,15 @@ function _logSheet() {
   if (sh.getLastRow() === 0) sh.appendRow(['time', 'effective', 'base', 'override', 'type', 'note']); // writeDay skips row 1
   return sh;
 }
-function _log(s, type, note, date) {
-  _logSheet().appendRow([date || new Date(), _eff(s), s.base, s.override == null ? '' : s.override, type, _safe(note)]);
+// call after _fill, which creates the tab: reads come first because a read after a write makes Sheets recalculate
+function _log(s, type, note, t) {
+  _sheet(LOG_SHEET).appendRow([new Date(t), _eff(s), s.base, s.override == null ? '' : s.override, type, _safe(note)]);
 }
 
 // Sorted events reaching back to `from`, reading only the end of LOG.
 function _events(from) {
   var sh = _logSheet(), last = sh.getLastRow();
-  for (var n = 1500; ; n *= 2) {
+  for (var n = 200; ; n *= 2) {
     var start = Math.max(2, last - n + 1);
     var ev = (last < 2 ? [] : sh.getRange(start, 1, last - start + 1, 2).getValues())
       .filter(function (r) { return r[0] instanceof Date; })
@@ -296,12 +303,15 @@ function _events(from) {
   }
 }
 
-function _dayRow(sheet, date) {
-  var tz = _tz(), want = Utilities.formatDate(date, tz, 'yyyy-MM-dd');
-  var col = sheet.getRange(2, 1, 366, 1).getValues();
-  for (var i = 0; i < col.length; i++)
-    if (col[i][0] instanceof Date && Utilities.formatDate(col[i][0], tz, 'yyyy-MM-dd') === want) return i + 2;
-  return 0;
+// The first `width` cells of a date's row -> {row, values}, or null. setupYear puts 1 Jan in row 2, so look there first.
+function _day(sheet, date, width) {
+  var tz = _tz(), want = Utilities.formatDate(date, tz, 'yyyy-MM-dd'), p = want.split('-');
+  var is = function (v) { return v instanceof Date && Utilities.formatDate(v, tz, 'yyyy-MM-dd') === want; };
+  var row = 2 + Math.round((Date.UTC(p[0], p[1] - 1, p[2]) - Date.UTC(p[0], 0, 1)) / 86400000);
+  var values = sheet.getRange(row, 1, 1, width).getValues()[0];
+  if (is(values[0])) return { row: row, values: values };
+  var i = sheet.getRange(2, 1, 366, 1).getValues().findIndex(function (r) { return is(r[0]); }); // rows were moved
+  return i < 0 ? null : { row: i + 2, values: sheet.getRange(i + 2, 1, 1, width).getValues()[0] };
 }
 
 // ---------- expenses ----------
@@ -346,18 +356,17 @@ function _toSgd(amount, currency) {
 
 // Adds (sign 1) or removes (-1) a ledger row from its day's totals and sets the row's status.
 function _bump(x, sign, status) {
-  var sh = _sheet(EXP_SHEET), row = _dayRow(sh, new Date(x.t));
-  if (!row) throw new Error('date not found in expense sheet; run setupYear()');
-  var cell = sh.getRange(row, EXPENSE_COL[x.category]), note = sh.getRange(row, 9);
-  var total = _round((Number(cell.getValue()) || 0) + sign * x.amount);
-  var parts = String(note.getValue() || '').split('; ').filter(String);
+  var sh = _sheet(EXP_SHEET), day = _day(sh, new Date(x.t), 9), col = EXPENSE_COL[x.category];
+  if (!day) throw new Error('date not found in expense sheet; run setupYear()');
+  var total = _round((Number(day.values[col - 1]) || 0) + sign * x.amount);
+  var parts = String(day.values[8] || '').split('; ').filter(String);
   var i = parts.lastIndexOf(x.merchant);
   if (sign > 0) parts.push(x.merchant); else if (i >= 0) parts.splice(i, 1);
-  var flag = _ledger().getRange(x.row, 7);
+  var flag = _sheet(LEDGER_SHEET).getRange(x.row, 7);
   // ponytail: two tabs can't be written atomically; a crash exactly between these two writes would count twice on retry.
-  cell.setValue(total);
+  sh.getRange(day.row, col).setValue(total);
   flag.setValue(status);
-  if (x.merchant) note.setValue(_safe(parts.join('; ')));
+  if (x.merchant) sh.getRange(day.row, 9).setValue(_safe(parts.join('; ')));
 }
 
 // Logs one expense exactly once per id. The row stays `failed` until the totals are updated, so a retry finishes it.
@@ -366,11 +375,11 @@ function _record(e) {
   if (old && old.status !== 'failed') return old;
   var x = { id: e.id, t: e.t, amount: _toSgd(e.money.amount, e.money.currency), category: e.category,
     merchant: e.merchant.replace(/;/g, ',').trim(), source: e.source };
-  var dup = findDuplicate(rows, x), sh = _ledger();
+  var dup = findDuplicate(rows, x), sh = rows.length ? _sheet(LEDGER_SHEET) : _ledger();
   var values = [_safe(x.id), new Date(x.t), x.amount, x.category, _safe(x.merchant), x.source, dup ? 'duplicate' : 'failed',
     e.money.currency === 'SGD' ? '' : e.money.currency + ' ' + e.money.amount, dup ? _safe(dup.id) : ''];
   if (old) sh.getRange(old.row, 1, 1, 9).setValues([values]); else sh.appendRow(values);
-  x.row = old ? old.row : sh.getLastRow();
+  x.row = old ? old.row : rows.length ? rows[rows.length - 1].row + 1 : 2;
   if (!dup) _bump(x, 1, 'ok');
   x.status = dup ? 'duplicate' : 'ok';
   return x;
@@ -437,30 +446,39 @@ function _dayStart(date) {
   return Utilities.parseDate(Utilities.formatDate(date, tz, 'yyyy-MM-dd'), tz, 'yyyy-MM-dd').getTime();
 }
 
-function writeDay(date, events) {
-  var start = _dayStart(date);
-  var sh = _sheet(TIME_SHEET), row = _dayRow(sh, date);
-  if (!row) return;
-  var codes = hourCodes(events || _events(start), start, Date.now());
-  var range = sh.getRange(row, 2, 1, 24), values = range.getValues()[0], notes = range.getNotes()[0], changed = false;
+function writeDay(start, events) {
+  var sh = _sheet(TIME_SHEET), day = _day(sh, new Date(start), 25);
+  if (!day) return;
+  var codes = hourCodes(events, start, Date.now()), values = day.values.slice(1), notes, changed = false;
   codes.forEach(function (c, h) {
-    if (c != null && values[h] !== c && !_manual(notes[h])) { values[h] = c; changed = true; }
+    if (c == null || values[h] === c) return;
+    notes = notes || sh.getRange(day.row, 2, 1, 24).getNotes()[0];
+    if (!_manual(notes[h])) { values[h] = c; changed = true; }
   });
-  if (changed) range.setValues([values]);
+  if (changed) sh.getRange(day.row, 2, 1, 24).setValues([values]);
 }
-// today and yesterday, plus the day of `since` (a replayed tap can be up to 48h old)
-function _writeRecent(since) {
-  var now = Date.now(), days = [new Date(now), new Date(now - 86400000)];
-  if (since && since < _dayStart(days[1])) days.push(new Date(since));
-  var events = _events(_dayStart(days[days.length - 1]));
-  days.forEach(function (d) { writeDay(d, events); });
+// Fills every day from `since` until today from LOG plus `extra` events that are about to be logged.
+function _fill(since, extra) {
+  var first = _dayStart(new Date(since)), now = Date.now();
+  var events = _events(first).concat(extra || []).sort(function (a, b) { return a.t - b.t; });
+  for (var d = first; d <= now; d += 86400000) writeDay(d, events);
 }
-function tick() { _writeRecent(); }
+function tick() { _fill(Date.now() - 86400000); }
 
 // ---------- timetable and today ----------
 function _timetables() {
-  return _ss().getSheets().filter(function (sh) { return String(sh.getRange('B1').getDisplayValue()).trim().toUpperCase() === 'MONDAY'; })
+  var own = [TIME_SHEET, EXP_SHEET, LOG_SHEET, LEDGER_SHEET];
+  return _ss().getSheets().filter(function (sh) { return own.indexOf(sh.getName()) < 0 && String(sh.getRange('B1').getDisplayValue()).trim().toUpperCase() === 'MONDAY'; })
     .map(function (sh) { return sh.getName(); });
+}
+
+// _plan, remembered for 10 minutes: reading a tab's merged cells is slow and timetables rarely change
+function _cachedPlan(name, dow) {
+  var cache = CacheService.getScriptCache(), key = 'PLAN_' + dow + '_' + name, hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  var plan = _plan(name, dow);
+  cache.put(key, JSON.stringify(plan), 600);
+  return plan;
 }
 
 // 48 half-hour codes for weekday `dow` (0 = Monday) of a timetable tab
@@ -476,17 +494,16 @@ function _plan(name, dow) {
   return times.length ? planDay(times, labels) : null;
 }
 
-function _today() {
-  var now = new Date(), time = _sheet(TIME_SHEET), exp = _sheet(EXP_SHEET);
-  var tRow = _dayRow(time, now), xRow = _dayRow(exp, now);
-  var hours = (tRow ? time.getRange(tRow, 2, 1, 24).getValues()[0] : new Array(24).fill('')).map(function (v) {
+function _today(name) {
+  var now = new Date(), time = _day(_sheet(TIME_SHEET), now, 25), exp = _day(_sheet(EXP_SHEET), now, 7);
+  var hours = (time ? time.values.slice(1) : new Array(24).fill('')).map(function (v) {
     return v === '' || !LEGEND[Number(v)] ? null : Number(v);
   });
-  var names = _timetables(), name = _props().getProperty('TIMETABLE') || '';
+  var names = _timetables();
   if (names.indexOf(name) < 0) name = '';
   var dow = (new Date(Utilities.formatDate(now, _tz(), 'yyyy-MM-dd') + 'T00:00:00Z').getUTCDay() + 6) % 7;
-  var plan = name ? _plan(name, dow) : null, sum = daySummary(hours, plan);
-  var spent = xRow ? exp.getRange(xRow, 2, 1, 6).getValues()[0].reduce(function (a, v) { return a + (Number(v) || 0); }, 0) : 0;
+  var plan = name ? _cachedPlan(name, dow) : null, sum = daySummary(hours, plan);
+  var spent = exp ? exp.values.slice(1).reduce(function (a, v) { return a + (Number(v) || 0); }, 0) : 0;
   return { hours: hours, efficiency: sum.efficiency, match: sum.match, spent: _round(spent), plan: plan, timetables: names, timetable: name,
     expenses: _ledgerRows(5).reverse().map(function (r) {
       return { id: r.id, time: r.t, amount: r.amount, category: r.category, merchant: r.merchant, status: r.status, original: r.original };

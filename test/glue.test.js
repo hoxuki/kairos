@@ -68,7 +68,7 @@ function world() {
   const ctx = {
     Date: Clock, console: { log() {}, error() {} },
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() { if (w.flushError) throw new Error(w.flushError); } },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.has(k) ? props.get(k) : null, setProperty: (k, v) => { w.writes++; props.set(k, v); } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.has(k) ? props.get(k) : null, setProperty: (k, v) => { w.writes++; props.set(k, v); }, getProperties: () => Object.fromEntries(props) }) },
     CacheService: { getScriptCache: () => ({ get: k => cache.get(k) || null, put: (k, v) => cache.set(k, v) }) },
     LockService: { getScriptLock: () => ({ waitLock() { if (w.busy) throw new Error('lock timeout'); w.locks++; }, releaseLock() { w.locks--; } }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ setMimeType: () => JSON.parse(s) }) },
@@ -120,7 +120,7 @@ assert.strictEqual(w.post({ type: 'set', code: 3 }).stale, false); // Wed noon
 w.Clock.t = +new Date(2027, 2, 12, 9, 30); // Fri
 w.gs.tick();
 assert.strictEqual(w.gs.doGet({ parameter: { token: 'k' } }).stale, true);
-const filled = d => w.time.range(w.gs._dayRow(w.time, new w.Clock(2027, 2, d)), 2, 1, 24).getValues()[0].filter(v => v !== '').length;
+const filled = d => w.time.range(w.row(new w.Clock(2027, 2, d)), 2, 1, 24).getValues()[0].filter(v => v !== '').length;
 assert.deepStrictEqual([11, 12].map(filled), [0, 0]);
 assert.strictEqual(w.post({ type: 'set', code: 3 }).stale, false);
 w.Clock.t += 10 * MIN; w.gs.tick();
@@ -258,7 +258,21 @@ w.post({ type: 'set', code: 2 });
 const log = w.tab('LOG');
 for (let i = 0; i < 4000; i++) log.appendRow([new w.Clock(w.Clock.t + i * 1000), 2, 2, '', 'x', '']);
 assert.strictEqual(w.gs._events(w.Clock.t - 1).length, 4001);
-assert.strictEqual(w.gs._events(w.Clock.t + 3000 * 1000).length, 1500);
+assert.strictEqual(w.gs._events(w.Clock.t + 3000 * 1000).length, 1600); // 200, 400, .. until the day is covered
+
+// a day whose row was moved is still found; an unknown day is not
+w = world();
+w.time.set(w.row(), 1, 'x'); w.time.set(366, 1, new w.Clock());
+w.post({ type: 'set', code: 2 }); w.Clock.t += 10 * MIN; w.gs.tick();
+assert.strictEqual(w.time.get(366, 14), 2);
+assert.strictEqual(w.gs._day(w.time, new w.Clock(2031, 0, 1), 25), null);
+// a tap fills today only; the next tick settles the end of yesterday
+w = world();
+w.Clock.t = +new Date(2027, 2, 10, 22, 50); w.post({ type: 'set', code: 3 });
+w.Clock.t = +new Date(2027, 2, 11, 0, 5); w.post({ type: 'set', code: 0 });
+assert.strictEqual(w.hour(0), 3); // 5 min of 3 so far
+w.Clock.t = +new Date(2027, 2, 11, 0, 40); w.gs.tick();
+assert.strictEqual(w.hour(23, new w.Clock(2027, 2, 10)), 3); assert.strictEqual(w.hour(0), 0);
 
 // timetables: merged cells expand, and today reports plan, match and spend
 w = world();

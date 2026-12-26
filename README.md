@@ -58,11 +58,12 @@ Efficiency = hours in 1-4 / waking hours. While your base is 1-3, opening a dist
 
 ## Web app
 - **Today**: what you logged, what you planned (48 half-hours), efficiency, plan match (share of hours matching either planned half) and S$ spent.
+- **Saving**: a tap shows at once with a spinner until the server confirms it. Correcting an unsent tap within a minute replaces it.
 - **Offline**: activity taps and expenses are queued in the browser and sent, with their original time, when the connection returns. Activity taps over 48h old are dropped with a message; expenses are kept (up to 31 days on their own date). The camera check is never queued.
 - **Drift alerts**: tick the box and allow notifications. You get a banner and a notification when a distraction overrides your activity. The page must be open (e.g. on the laptop, hidden is fine).
 
 ## Timetables
-Any tab with `MONDAY` in B1 is a timetable: B1..H1 = Monday..Sunday, column A from row 2 = slot start times `HH:MM` every 30 min, cells = activity labels (merge cells for longer blocks). Times outside the listed rows count as sleep. Labels map to codes by keyword (`PLAN_WORDS` in `Code.gs`, e.g. `lec`, `study`, `gym`, `church`, `lunch`, `rest`). Pick the active one in the web app's Today section. To bring one in from another Google Sheet: right-click its tab > Copy to > Existing spreadsheet.
+Any tab with `MONDAY` in B1 is a timetable: B1..H1 = Monday..Sunday, column A from row 2 = slot start times `HH:MM` every 30 min, cells = activity labels (merge cells for longer blocks). Times outside the listed rows count as sleep. Labels map to codes by keyword (`PLAN_WORDS` in `Code.gs`, e.g. `lec`, `study`, `gym`, `church`, `lunch`, `rest`). Pick the active one in the web app's Today section; edits to it show up within about 15 minutes. To bring one in from another Google Sheet: right-click its tab > Copy to > Existing spreadsheet.
 
 ## Troubleshooting
 | Symptom | Cause |
