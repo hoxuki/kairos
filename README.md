@@ -17,7 +17,7 @@ Inputs: the web app buttons (phone/laptop), MacroDroid on Android (unlock, app l
 ## Setup
 1. Create a spreadsheet with these tabs (names must match the constants at the top of `Code.gs`):
    - `TIME TRACKER`: A = date, B..Y = hours 12am..11pm, Z = notes, legend in AA:AB.
-   - `EXPENDATURE TRACKER`: A = date, B FOOD, C TRANSPORT, D EDUCATION, E HEALTH, F SHOPPING, G MISCALLENEOUS, H TOTAL (formula), I notes.
+   - `EXPENDATURE TRACKER`: A = date, B FOOD, C TRANSPORT, D EDUCATION, E HEALTH, F SHOPPING, G MISCALLENEOUS, H TOTAL (formula: `=IF(COUNT(B2:G2),SUM(B2:G2),"")`, filled down), I notes.
    - `LOG` and `EXPENSE LOG` (both created automatically).
 2. Set the spreadsheet time zone (File > Settings) **and** the Apps Script project time zone (Project Settings) to your local zone (GMT+8 Singapore). Hours are bucketed in the spreadsheet's zone.
 3. Extensions > Apps Script, paste `apps-script/Code.gs`.

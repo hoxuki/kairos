@@ -8,7 +8,8 @@ var STALE_H = 12; // an activity with no update for this long stops filling hour
 var CATEGORIES = ['FOOD', 'TRANSPORT', 'EDUCATION', 'HEALTH', 'SHOPPING', 'MISCALLENEOUS'];
 var EXPENSE_COL = { FOOD: 2, TRANSPORT: 3, EDUCATION: 4, HEALTH: 5, SHOPPING: 6, MISCALLENEOUS: 7 };
 var EXPENSE_KEYWORDS = [ // matched at the start of a word; first match wins
-  [['grabfood', 'seafood', 'fairprice', 'cold storage', 'sheng siong', 'mcdonald', 'kopi', 'food', 'restaurant', 'cafe', 'foodpanda', 'deliveroo'], 'FOOD'],
+  [['grabfood', 'seafood', 'fairprice', 'cold storage', 'sheng siong', 'mcdonald', 'kopi', 'food', 'restaurant', 'cafe', 'foodpanda', 'deliveroo',
+    'cake', 'juice', 'beverage', 'bakery', 'coffee', 'noodle', 'chicken', 'rice', 'cuisine', 'snack', 'mr bean'], 'FOOD'],
   [['grab', 'gojek', 'transitlink', 'simplygo', 'comfort', 'bus/mrt'], 'TRANSPORT'],
   [['guardian', 'watsons', 'clinic', 'gym', 'hyrox'], 'HEALTH'],
   [['shopee', 'lazada', 'amazon', 'uniqlo'], 'SHOPPING'],

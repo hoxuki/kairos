@@ -88,7 +88,7 @@ assert.strictEqual(parseDbsAlert('Your OTP is 123456'), null);
 // categories match at the start of a word
 [['GrabFood', 'FOOD'], ['GRAB*A-7XYZ', 'TRANSPORT'], ['BUS/MRT 12345', 'TRANSPORT'], ['Ah Hock Seafood', 'FOOD'],
  ['FAIRPRICE FINEST', 'FOOD'], ['Venus Beauty', 'MISCALLENEOUS'], ['Facebook Ads', 'MISCALLENEOUS'], ['Booking.com', 'MISCALLENEOUS'],
- ['NUS Coop', 'EDUCATION'], ['Popular Bookstore', 'EDUCATION']].forEach(([name, cat]) => assert.strictEqual(categorize(name), cat, name));
+ ['AH HOCK CARROT CAKE', 'FOOD'], ['12 BEVERAGES', 'FOOD'], ['Price Shop', 'MISCALLENEOUS'], ['NUS Coop', 'EDUCATION'], ['Popular Bookstore', 'EDUCATION']].forEach(([name, cat]) => assert.strictEqual(categorize(name), cat, name));
 // quiet hours
 assert.deepStrictEqual([23, 0, 3, 4, 5].map(isQuiet), [false, true, true, true, false]);
 // client timestamps
