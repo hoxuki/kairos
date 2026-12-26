@@ -1,41 +1,233 @@
 # KAIROS
 
-**K**eeps **A**n **I**ntelligent **R**ecord **O**f **S**elf — an automatic time and expense tracker that fills a Google Sheet for you.
+**K**eeps **A**n **I**ntelligent **R**ecord **O**f **S**elf
+
+A personal time and expense tracker that fills in a Google Sheet for you. You tap what you are doing on a small web page, and KAIROS fills a 24-hour grid in your own spreadsheet. It also records spending (typed in, or imported from DBS bank alert emails), compares the day with your timetable, and shows monthly averages and charts.
+
+It runs on your own Google account and a static page on GitHub Pages. There is no server to run, no database, no build step and nothing to install.
+
+<p>
+  <img align="top" src="docs/page.png" width="30%" alt="The KAIROS page: activity buttons, an expense form, and strips showing today's actual and planned hours">
+  <img align="top" src="docs/dashboard.png" width="66%" alt="The dashboard tab: monthly average hours per activity, efficiency, spending and four charts">
+</p>
+
+The web page and the dashboard, with made-up data.
+
+**New here? Start at [Setup](#setup).**
+
+## Contents
+
+- **Start:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Setup](#setup)
+- **Use:** [Using it](#using-it) · [Activity codes](#activity-codes) · [Bank alert emails](#bank-alert-emails) · [Timetables](#timetables) · [Dashboard](#dashboard)
+- **Look up:** [Spreadsheet reference](#spreadsheet-reference) · [Customising](#customising) · [Upkeep](#upkeep) · [Troubleshooting](#troubleshooting) · [Limits](#limits)
+- **Background:** [Why "Kairos"](#why-kairos) · [Privacy and security](#privacy-and-security) · [API](#api) · [Development](#development)
 
 ## Why "Kairos"
+
 - Greek has two words for time: *chronos*, clock time that passes, and *kairos*, the opportune moment, time seized and used well. This project began as a manual CHRONOS tracker; KAIROS is the step from recording time to redeeming it.
 - Ephesians 5:16, "redeeming the time, because the days are evil" (KJV). The Greek is *exagorazomenoi ton kairon*, literally "buying back the kairos", which is what the tracker is for: catching wasted hours and watching spending.
 - In Greek art Kairos has a forelock and a bald back of the head: the moment can be seized as it approaches, never once it has passed. The focus check catches the distraction in the moment.
 
+## What it does
+
+- **One-tap logging.** Tap an activity and it counts until you tap another.
+- **Hours filled for you.** Each hour in the sheet gets the activity that took most of it.
+- **Expenses with undo.** Add an amount on the page, and take it back if it was wrong.
+- **Bank email import.** DBS alerts in Gmail become expenses (optional).
+- **Plan against actual.** See your timetable next to what really happened (optional).
+- **Focus check.** Your camera can spot a phone while you are meant to be working.
+- **Works offline.** Taps and expenses wait until you have signal.
+- **Dashboard.** Monthly averages, spending and charts, all from formulas (optional).
+
 ## How it works
-Inputs: the web app buttons (phone/laptop), the laptop camera focus check, and DBS alert emails imported from Gmail. All go to an Apps Script web app, which logs activity changes to the `LOG` tab and fills the sheet. Each hour cell gets the activity with the majority of minutes in that hour (from `LOG`), on every change and hourly. No build, no deps.
 
-**Nothing is guessed for long:** an activity with no update for 12 hours (`STALE_H` in `Code.gs`) stops filling hours, and they stay blank until the next tap. Tapping the same activity again renews it.
+```mermaid
+flowchart LR
+  page["Web page<br>on GitHub Pages"] -->|"taps, expenses, focus check"| script["Apps Script<br>in your Google account"]
+  script -->|"today's hours, plan, spending"| page
+  mail["Gmail<br>bank alert emails"] -->|"every 15 minutes"| script
+  timer["Hourly timer"] --> script
+  script <--> sheet["Google Sheet<br>your data"]
+```
 
-**Hand edits win:** a value you type into an hour cell gets a `manual` cell note and the tracker leaves it alone. Clear the cell to hand it back.
+- Every change of activity, whether from a tap or the focus check, is a row in the `LOG` tab.
+- Each hour gets the code with the most minutes in it.
+- The script refills yesterday and today every hour, so hours fill in without further taps.
+- An activity with no tap for 12 hours stops filling hours, and they stay blank. Tapping it again renews it.
+- A value you type into an hour cell wins. The cell gets a `manual` note and is left alone until you clear it.
 
 ## Setup
-1. Create a spreadsheet with these tabs (names must match the constants at the top of `Code.gs`):
-   - `TIME TRACKER`: A = date, B..Y = hours 12am..11pm, Z = notes, legend in AA:AB.
-   - `EXPENDATURE TRACKER`: A = date, B FOOD, C TRANSPORT, D EDUCATION, E HEALTH, F SHOPPING, G MISCALLENEOUS, H TOTAL (formula: `=IF(COUNT(B2:G2),SUM(B2:G2),"")`, filled down), I notes.
-   - `LOG` and `EXPENSE LOG` (both created automatically).
-   - `DASHBOARD` (optional): monthly averages, spending and charts, all formulas over the tabs above.
-2. Set the spreadsheet time zone (File > Settings) **and** the Apps Script project time zone (Project Settings) to your local zone (GMT+8 Singapore). Hours are bucketed in the spreadsheet's zone.
-3. Extensions > Apps Script, paste `apps-script/Code.gs`.
-4. Project Settings > Script properties: `TOKEN` = a long random string (never commit it).
-5. Run `setupYear()` (defaults to the current year), then `installTriggers()`. Run `setupYear()` again each 1 Jan: it first imports pending DBS emails, then, if the two tracker tabs hold anything, copies both, plus the dashboard as plain values, to `<tab> <year>` (never overwriting an earlier copy) before clearing them.
-6. Deploy > New deployment > Web app, execute as **Me**, access **Anyone**. Copy the `/exec` URL. To update later: Deploy > Manage deployments > Edit > New version, so the URL stays the same.
-7. Host the `web/` folder (`index.html` + `sw.js`) on HTTPS (the camera needs it). GitHub Pages works: Settings > Pages, branch `main`, folder root, then open `/web/`. On phone (Add to Home Screen) and laptop, enter the `/exec` URL + token under "settings".
 
-## Expenses
-Imported automatically from DBS alert emails every 15 min (`importDbsEmails`; Gmail permission is asked on the first run of `installTriggers`). Amounts are categorised by merchant keywords; handled threads get the Gmail label `kairos-logged`. A failed import is retried every run for up to 7 days.
-- Every expense is a row in `EXPENSE LOG` (status `ok`, `undone` or `failed`); the daily totals are added to, so amounts you type by hand stay. The web app lists the last 5 with **Undo** / **Restore**.
-- Foreign currency (USD, EUR, ..., `US$`, `€`, `£`) is converted to SGD with `GOOGLEFINANCE` (scratch cell L1 of `EXPENSE LOG`), falling back to the last known rate. The original amount is kept.
-- In the digibank app, set Card transaction alerts (and PayNow/PayLah alerts) to **EMAIL** with threshold **SGD 0.00**, so every card, PayNow and PayLah payment sends an email.
-- Cash and Google Pay taps (no email is sent for these): use the web quick-add. Anything DBS does email is counted twice if you also type it in.
-- Check that `DBS_SENDERS` in `Code.gs` matches the From: address of a real alert in your inbox.
+You need a Google account, a GitHub account and a recent browser. Do the setup on a computer. Your phone comes in at the end.
 
-## Legend
+### 1. Fork the repository
+
+1. Open https://github.com/hoxuki/kairos.
+2. Choose **Fork**.
+3. Choose **Create fork**.
+
+The fork is public, which free GitHub Pages needs. Nothing private ever goes into it.
+
+It worked if you now have your own copy, for example at `https://github.com/ada/kairos`.
+
+### 2. Create the spreadsheet
+
+1. Create a blank spreadsheet at https://sheets.new and give it a name.
+2. Choose **File > Settings**.
+3. Set **Locale** to one that writes decimals with a point, such as United Kingdom or United States. The dashboard formulas need it.
+4. Set **Time zone** to where you live, and save.
+
+Leave sharing on **Restricted**. The script runs as you, so nobody else needs access.
+
+It worked if **File > Settings** still shows your locale and time zone when you open it again.
+
+### 3. Add the script
+
+1. In the spreadsheet, choose **Extensions > Apps Script**.
+2. Delete everything in `Code.gs`.
+3. In your fork, open [`apps-script/Code.gs`](apps-script/Code.gs) and choose **Copy raw file**.
+4. Paste into the Apps Script editor.
+5. If you don't use DBS, follow [Without bank emails](#without-bank-emails) now, so that Google never asks for Gmail access.
+6. Save, and give the project a name.
+7. Open **Project Settings** (the gear on the left).
+8. Set **Time zone** to the same zone as the spreadsheet. If the two differ, dates land on the wrong day.
+
+It worked if the editor saves without an error and `setupYear` is in the function list in the toolbar.
+
+### 4. Set a token
+
+The token is the password between your page and your script.
+
+1. In a password manager, generate 32 or more characters, letters and digits only.
+2. In Apps Script, open **Project Settings > Script Properties**.
+3. Choose **Add script property**.
+4. Enter `TOKEN` as the property and your token as the value.
+5. Choose **Save script properties**.
+
+Keep the token. Each device needs it once.
+
+It worked if `TOKEN` is listed under **Script Properties**.
+
+### 5. Create the tabs
+
+1. Go back to the **Editor** (`< >` on the left) and choose `setupYear` in the function list in the toolbar.
+2. Choose **Run**, then **Review permissions**, then your account.
+3. On "Google hasn't verified this app", choose **Advanced**, then **Go to (project name) (unsafe)**. The warning appears because this is your own private script, not a published app.
+4. If there are tick boxes, tick every permission. Then continue.
+
+The script asks for these permissions:
+
+| Permission | Why the script needs it |
+|---|---|
+| Google Sheets | to read and write the tracker |
+| Gmail | to find bank alerts and label the imported ones |
+| Running when you are not present | the hourly fill and the email import |
+
+It worked if the execution log says the run completed, and the spreadsheet has tabs named `TIME TRACKER` and `EXPENDATURE TRACKER` with a row for each day of the year. The spelling `EXPENDATURE` is deliberate: the script looks for exactly that name. You can delete the empty first tab.
+
+**Warning:** only run `setupYear` again at the start of a new year. It moves your current data to archive tabs and starts empty ones.
+
+### 6. Start the timers
+
+1. Choose `installTriggers` in the function list.
+2. Choose **Run**.
+
+It worked if the **Triggers** page (the clock icon) lists `tick` and `importDbsEmails`. If you removed the bank import, only `tick` is listed.
+
+### 7. Deploy the web app
+
+1. Choose **Deploy > New deployment**.
+2. Choose the gear next to **Select type**, then **Web app**.
+3. Set **Execute as** to **Me**.
+4. Set **Who has access** to **Anyone**.
+5. Choose **Deploy**. If Google asks for permission again, allow it as in step 5.
+6. Copy the web app URL. It ends in `/exec`.
+
+"Anyone" lets your page reach the script without a Google sign-in. The script refuses every request without the token. Some work and school accounts don't offer "Anyone". Use a personal account in that case.
+
+To check it, open `<your /exec URL>?token=<your token>` in a private window, so that the token doesn't stay in your browser history.
+
+It worked if the reply starts with `{"ok":true`. `unauthorized` means the token doesn't match. A Google sign-in page means access isn't "Anyone".
+
+### 8. Publish the page
+
+1. In your fork, open **Settings > Pages**.
+2. Set **Source** to **Deploy from a branch**.
+3. Choose branch `main` and folder `/ (root)`.
+4. Choose **Save**.
+
+Your page appears at `https://ada.github.io/kairos/web/`, with your GitHub name in place of `ada`, and your repository's name if you changed it. The `/web/` matters: the address without it shows this README.
+
+If it is still a 404 after about ten minutes, make any small commit to `main` in your fork, for example by editing the README on GitHub. GitHub may not publish a fork until its owner has pushed something. The **Actions** tab shows the publishing run and any error. If it says that workflows are disabled, enable them there.
+
+It worked if the page shows boxes for the URL and the token.
+
+### 9. Connect
+
+1. Open your page.
+2. Enter the `/exec` URL.
+3. Enter the token.
+4. Choose **Save**. The activity buttons appear once the script has answered.
+5. Tap what you are doing.
+6. On your phone, open the same page.
+7. Enter the same two values and choose **Save**.
+8. In the phone browser, choose **Add to Home screen**.
+
+If the Home screen icon asks for the two values again, enter them there too.
+
+It worked if the line near the bottom of the page says `Now: ...`, today's row in `TIME TRACKER` has the code in the current hour, and a `LOG` tab has appeared. If the page shows an error instead, see [Troubleshooting](#troubleshooting).
+
+### Optional extras
+
+- [Import DBS bank alerts](#bank-alert-emails).
+- [Add a timetable](#timetables).
+- [Add the dashboard](#dashboard).
+- Colour the grid: in **Format > Conditional formatting**, add one "Text is exactly" rule per code on `B2:Y367`.
+
+## Using it
+
+### Activities
+
+Tap a button to say what you are doing now. It highlights at once and shows a spinner until the server confirms it. A correction within a minute replaces a tap that has not been sent yet. After 12 hours without a tap, the page asks what you are doing now.
+
+While the current activity is Sleep, the page shows **I'm awake**, which logs Essentials.
+
+To fix a wrong hour, type the right code into its cell in `TIME TRACKER`. Clear the cell to hand it back to KAIROS.
+
+### Expenses
+
+Enter an amount such as `12.50`, `12,50` or `1,234.50`, add a note if you like, and choose **Add expense**. With **Auto category**, KAIROS picks the category from keywords in the note.
+
+The page lists the last five expenses, each with **Undo** or **Restore**. Amounts you type into `EXPENDATURE TRACKER` yourself are kept. KAIROS adds to them.
+
+### Today
+
+| Item | Meaning |
+|---|---|
+| **Actual** | the hours logged today |
+| **Plan** | your timetable in half-hours |
+| Efficiency | logged hours in codes 1-4, divided by logged waking hours |
+| Plan match | of the logged hours that have a plan, the share where the code equals either half-hour of the plan |
+| Spent | today's total in S$ |
+
+Plan and plan match appear once you choose a [timetable](#timetables).
+
+### Focus check
+
+Tick **Focus check (camera)** and allow the camera. Once a minute the page looks for a phone in the picture. This happens in the browser itself. No picture leaves your device, only yes or no.
+
+While your activity is 1, 2 or 3, a visible phone counts the time as Wasted until it is gone. Tick **Drift alerts** to get a banner and, if the browser allows it, a notification. The page must stay open, though it can be in the background. Tick the camera box again after reloading the page.
+
+### Offline
+
+With no signal, taps and expenses wait in the browser and are sent later with their original time.
+
+- Taps older than 48 hours are dropped, and the page tells you.
+- Expenses keep their date for up to 31 days. Older ones are dated the day they arrive.
+- The focus check is never queued.
+
+## Activity codes
+
 | Code | Label | Notes |
 |---|---|---|
 | 0 | Sleep | |
@@ -43,36 +235,261 @@ Imported automatically from DBS alert emails every 15 min (`importDbsEmails`; Gm
 | 2 | Study/Learning | self-study, assignments, learning new skills (focus) |
 | 3 | Projects | passion projects/building (focus) |
 | 4 | Exercise | |
-| 5 | Faith | Bible study, QT, church |
+| 5 | Faith | Bible study, quiet time, church |
 | 6 | Social | relationships, texting, calls |
 | 7 | Essentials | eating, chores, hygiene, commute, admin |
 | 8 | Rest | intentional leisure, holiday/travel |
 | 9 | Wasted | unplanned scrolling/procrastination |
 
-Efficiency = hours in 1-4 / waking hours. While your activity is 1-3, a phone seen by the camera focus check counts as 9 until it is gone.
+Some meanings are fixed in the code: 0 is sleep, 1-3 are focus work, 1-4 count as productive, 7 is what **I'm awake** logs, and 9 is what the focus check sets.
 
-## Web app
-- **Today**: what you logged, what you planned (48 half-hours), efficiency, plan match (share of hours matching either planned half) and S$ spent.
-- **Saving**: a tap shows at once with a spinner until the server confirms it. Correcting an unsent tap within a minute replaces it.
-- **Offline**: activity taps and expenses are queued in the browser and sent, with their original time, when the connection returns. Activity taps over 48h old are dropped with a message; expenses are kept (up to 31 days on their own date). The camera check is never queued.
-- **Drift alerts**: tick the box and allow notifications. You get a banner and a notification when a distraction overrides your activity. The page must be open (e.g. on the laptop, hidden is fine).
+## Bank alert emails
+
+This part is optional and is for DBS and POSB in Singapore. The alerts must arrive in the Gmail account that owns the script.
+
+1. Turn on **email** alerts for cards and transfers, and set the threshold to S$0. The defaults are S$500 for cards and S$100 for transfers, so smaller payments would be missed. See [DBS notification alerts](https://www.dbs.com.sg/personal/support/bank-ibanking-notification-alerts.html).
+2. For PayLah!, turn on its own switch for outgoing payments. See [PayLah! notifications](https://www.dbs.com.sg/personal/support/bank-ssb-paylah-manage-notifications.html).
+3. Open a real alert and check that its sender is in `DBS_SENDERS` near the top of `Code.gs`. If it isn't, add it and save.
+
+It worked if your next payment appears in the `EXPENSE LOG` tab at the next import, and on the page soon after.
+
+How the import behaves:
+
+- Every 15 minutes, new alerts become rows in `EXPENSE LOG` and are added to the day's totals.
+- Money coming in is ignored.
+- Imported threads get the Gmail label `kairos-logged`.
+- A failed alert is retried for up to 7 days. The first import looks back 7 days.
+- The category comes from merchant keywords, otherwise `MISCALLENEOUS` (a deliberate spelling, as with the tab name).
+- Foreign currencies are converted to SGD with `GOOGLEFINANCE`, falling back to the last known rate. The original amount is kept.
+
+DBS sends no alerts for recurring payments such as subscriptions and bills. Add those, and cash, on the page. Don't also type in what was imported, or it counts twice.
 
 ## Timetables
-Any tab with `MONDAY` in B1 is a timetable: B1..H1 = Monday..Sunday, column A from row 2 = slot start times `HH:MM` every 30 min, cells = activity labels (merge cells for longer blocks). Times outside the listed rows count as sleep. Labels map to codes by keyword (`PLAN_WORDS` in `Code.gs`, e.g. `lec`, `study`, `gym`, `church`, `lunch`, `rest`). Pick the active one in the web app's Today section; edits to it show up within about 15 minutes. To bring one in from another Google Sheet: right-click its tab > Copy to > Existing spreadsheet.
+
+This part is optional. A timetable is any tab with `MONDAY` in cell B1.
+
+| | A | B | C | ... | H |
+|---|---|---|---|---|---|
+| 1 | | MONDAY | TUESDAY | ... | SUNDAY |
+| 2 | 07:00 | Gym | Breakfast | ... | Rest |
+| 3 | 07:30 | Gym | Travel | ... | Rest |
+| 4 | 08:00 | CS101 lec | Study | ... | Church |
+
+- B1 to H1 are Monday to Sunday.
+- Column A, from row 2, holds start times every half hour, written like `07:00` or `7:00 AM`.
+- Leave no gaps in column A. Reading stops at the first cell that isn't a time.
+- Put labels in the other cells. Merged cells are fine.
+- Times outside the listed rows count as sleep. An empty or unknown label means nothing is planned.
+
+A label becomes a code when it contains one of these as a whole word. So `lec` matches, but `lecture` does not. The rows are checked from top to bottom and the first match wins, so "Work lunch" counts as work.
+
+| Code | Words |
+|---|---|
+| 0 Sleep | `lights out`, `sleep`, `taps` |
+| 4 Exercise | `exercise`, `stretch`, `gym`, `judo`, `mma`, `run` |
+| 5 Faith | `qt`, `church`, `svc` |
+| 1 School/Work | `work`, `lec`, `tut`, `lab`, `sec` |
+| 6 Social | `relationship`, `social` |
+| 3 Projects | `project`, `projects` |
+| 2 Study/Learning | `study`, `read`, `review`, `revision`, `homework`, `preread`, `prereading`, `pre-reading` |
+| 7 Essentials | `reveille`, `wash`, `breakfast`, `brunch`, `lunch`, `dinner`, `tea`, `travel`, `laundry`, `chores`, `grocery`, `groceries`, `errands`, `admin`, `journal`, `plan`, `planning` |
+| 8 Rest | `rest`, `break`, `leisure` |
+
+Choose the timetable on the page under **Today**. Changes to the tab show within about 15 minutes. You can have several timetable tabs. To bring one in from another spreadsheet, right-click its tab and choose **Copy to > Existing spreadsheet**.
+
+It worked if your timetable is in the list and a **Plan** strip appears when you choose it.
+
+## Dashboard
+
+This part is optional and uses formulas only. It shows:
+
+- average hours per day for each activity, by month, with efficiency and days logged;
+- spending per category by month, with total, per day and change from the month before;
+- the latest month's spending mix.
+
+Tap at least one activity first, so that the `LOG` tab exists.
+
+1. Add a tab named exactly `DASHBOARD`.
+2. In your fork, open [`docs/dashboard.tsv`](docs/dashboard.tsv) and choose **Copy raw file**.
+3. Click cell A1 and paste.
+4. Set the number formats below with **Format > Number > Custom number format**.
+
+| Range | Format |
+|---|---|
+| `A7:A18` and `A38:A50` | `mmm yyyy` |
+| `B7:K18` | `0.0` |
+| `L7:L18` and `J38:J49` | `0.0%` |
+| `B50:G50` | `0%` |
+| `B38:I49` | `#,##0.00` |
+
+5. Add four charts with **Insert > Chart**, typing each range in the **Data range** box.
+
+| Data range | Chart | Shows |
+|---|---|---|
+| `A6:K18` | stacked column | average hours by activity |
+| `A6:A18,L6:L18` | line | efficiency |
+| `A37:A49,H37:H49` | column | spending |
+| `B37:G37,B50:G50` | pie, with **Switch rows/columns** ticked | latest month |
+
+Rows 20 to 35, and from row 52 down, are free for the charts. Colours and borders are up to you: the picture at the top has some, the pasted tab has none.
+
+It worked if `A7:A18` shows the twelve months of the year and no cell shows an error. If the pasted formulas show errors, check the **Locale** from [step 2](#2-create-the-spreadsheet).
+
+## Spreadsheet reference
+
+| Tab | Written by | Contents |
+|---|---|---|
+| `TIME TRACKER` | the script, and you | A date, B to Y hours 12am to 11pm, Z notes, AA to AB legend |
+| `EXPENDATURE TRACKER` | the script, and you | A date, B to G `FOOD`, `TRANSPORT`, `EDUCATION`, `HEALTH`, `SHOPPING`, `MISCALLENEOUS`, H total (formula), I merchant notes |
+| `LOG` | the script | time, effective, base, override, type, note |
+| `EXPENSE LOG` | the script | id, time, amount, category, merchant, source, status (`ok`, `undone`, `failed`), original (foreign amount). L1 is a scratch cell for exchange rates |
+| `DASHBOARD` | you (formulas) | see [Dashboard](#dashboard) |
+| timetable tabs | you | see [Timetables](#timetables) |
+
+`LOG` and `EXPENSE LOG` create themselves on first use. Don't rename the tabs or move the columns unless you change the constants at the top of `Code.gs`. The dashboard formulas use the tab names too.
+
+In `LOG`, base is what you tapped, override is 9 while the focus check sees a phone, and effective is the one that counts.
+
+The script keeps its own state under **Project Settings > Script Properties**: `STATE` (current activity), `TIMETABLE` (the chosen one), `DBS_LAST` (newest imported email) and `FX_...` (last known exchange rates). Leave those alone. Only `TOKEN` is yours to set.
+
+## Customising
+
+| To change | Edit |
+|---|---|
+| Activity names | `LEGEND` in `Code.gs`: exactly ten, and the order gives the code. Then edit the labels in `AA2:AB11` by hand rather than running `setupYear` |
+| Colours | `COLORS` in `web/index.html` |
+| Expense keywords | `EXPENSE_KEYWORDS` in `Code.gs` |
+| Timetable words | `PLAN_WORDS` in `Code.gs` |
+| The 12-hour limit | `STALE_H` in `Code.gs`. The page also says 12 hours in one of its messages |
+| Tab names | `TIME_SHEET`, `EXP_SHEET`, `LOG_SHEET`, `LEDGER_SHEET`, `DASH_SHEET` in `Code.gs` |
+| Another bank | `DBS_SENDERS` and `parseDbsAlert` in `Code.gs` |
+| Another currency | SGD is assumed in `parseMoney`, in `_toSgd` and in the `S$` texts in `web/index.html` |
+
+`parseDbsAlert` gets the email text and returns `{amount, currency, merchant}`, or `null` to skip it. As shipped, it reads the text after `Amount:` and `To:`. Without an `Amount:` line, it takes an amount from anywhere in the email.
+
+### Without bank emails
+
+Delete these from `Code.gs`. Don't just comment them out, because Google scans comments too when it works out permissions.
+
+1. The whole `importDbsEmails` function.
+2. The line in `setupYear` that calls it.
+3. The line in `installTriggers` that creates its trigger.
+
+### After changing the script
+
+Do this after any change to `Code.gs` once you have deployed. The timers use the saved code straight away, but the page gets the last deployed version until you do.
+
+1. Save.
+2. Choose **Deploy > Manage deployments**.
+3. Choose **Edit** (the pencil).
+4. Set **Version** to **New version**.
+5. Choose **Deploy**.
+
+The URL stays the same.
+
+## Upkeep
+
+### New year
+
+Run `setupYear` on 1 January, or by 2 January at the latest, because only yesterday and today are filled in afterwards. It does this:
+
+1. Imports any pending bank emails.
+2. Copies both tracker tabs, and the dashboard as plain values, to `<tab> <year>`. It never overwrites an earlier copy.
+3. Clears the tracker tabs and writes the new dates.
+
+### Updating
+
+1. In your fork, choose **Sync fork > Update branch**. This updates the page.
+2. If `Code.gs` changed, paste it into Apps Script again and redo your own changes.
+3. Run `installTriggers`.
+4. [Deploy a new version](#after-changing-the-script).
+
+### Changing the token
+
+Change the `TOKEN` script property, then enter the new token on each device under **settings** at the bottom of the page. It works at once, with no new deployment.
+
+### Switching it off
+
+Archive the deployment under **Deploy > Manage deployments**, delete the triggers on the **Triggers** page, and remove the script's access at https://myaccount.google.com/permissions. The spreadsheet and everything in it stays yours.
+
+## Privacy and security
+
+- Your data lives in your Google Sheet. The script address and token are kept in each browser's local storage. Nothing personal goes into the repository.
+- The URL and token together are the only key. Whoever has both can log and undo entries, choose the timetable, and read today's summary, the last five expenses and the timetable names. They cannot read your mailbox or the rest of the sheet.
+- Never commit the URL or the token.
+- Keep the spreadsheet and its Drive folder **Restricted**.
+- The Gmail permission that Google shows covers your whole mailbox. The script only searches for the senders in `DBS_SENDERS` and adds one label.
+- Local storage is shared by every page under the same `github.io` address, so don't host pages you don't trust there.
+- Camera pictures stay in the browser. The detection library and model are downloaded from jsDelivr and Google when the check is first switched on.
+- Merchant text from outside can't turn into a spreadsheet formula.
+
+## API
+
+Send a GET to your `/exec` URL with `token` in the query to read the current activity. Add `today=1` for today's summary. Send changes as a POST with a JSON body, as `text/plain`, containing `token`, `type` and these fields:
+
+| `type` | Fields |
+|---|---|
+| `set` | `code`: whole number 0 to 9. Optional `t`: time in milliseconds, used if it is in the past 48 hours |
+| `camera` | `phone`: `true` or `false` |
+| `expense` | `amount`: above 0, a number or text such as `"USD20"` (in text, commas separate thousands), up to 1,000,000 for SGD. Optional `category`, `merchant` (80 characters), `id` (64 characters, a repeat is not counted twice), `t` (used up to 31 days back) |
+| `undo`, `restore` | `id`: an expense among the last 500 |
+| `timetable` | `name`: a timetable tab, or empty for none |
+
+A successful reply has `ok`, `base`, `override`, `effective`, `label`, `legend` and `stale`. An `expense` reply adds `expense`, and `today=1` adds `today`. An error looks like `{"ok":false,"error":"bad code"}`. If it also has `"retry":true`, sending the same request again may work.
+
+```sh
+curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
+  -d "{\"token\":\"$KAIROS_TOKEN\",\"type\":\"set\",\"code\":2}"
+```
 
 ## Troubleshooting
-| Symptom | Cause |
-|---|---|
-| status `unauthorized` | token mismatch with the `TOKEN` script property |
-| `Unexpected token '<'` | deployment access must be **Anyone** |
-| `Failed to fetch` | use the `/exec` URL |
-| error naming a missing tab | fix the tab names or the constants in `Code.gs` |
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `unauthorized` | the token doesn't match the `TOKEN` script property | enter it again under **settings** |
+| `no connection` or `unreadable reply from server`, although the internet works | not the `/exec` address, or access isn't "Anyone" | open the address in a private window. It should answer `{"ok":false,"error":"unauthorized"}` |
+| `No tab named ...` | a tab is missing or renamed | restore the name, or change the constant in `Code.gs` |
+| `date not found in expense sheet; run setupYear()` | the expense's date is not in column A of `EXPENDATURE TRACKER` | in a new year, run `setupYear`. Otherwise put the dates back and do not run it |
+| hours stay blank or don't update | no tap for 12 hours, the `tick` trigger is missing, or the cell has a `manual` note | tap again, run `installTriggers`, or clear the cell |
+| an expense stays `failed` in `EXPENSE LOG` | it is not counted yet: its date row is missing, or there was no exchange rate | it is retried by itself, by the import for up to 7 days and by the page until it goes through |
+| hours or dates on the wrong day | the two time zones differ | make the spreadsheet and script time zones match |
+| bank emails not imported | wrong sender, alert threshold too high, or alerts go to another Google account | check [Bank alert emails](#bank-alert-emails), then look in **Executions** in Apps Script |
+| page shows 404 | Pages is not published yet, or the address is wrong | see [Publish the page](#8-publish-the-page) |
+| timetable missing from the list | B1 does not say `MONDAY` | fix B1 |
+| `setupYear` run by mistake | the data was moved | it is in the `<tab> <year>` copies. **File > Version history** can restore the whole spreadsheet |
 
 ## Limits
-A web page cannot see which apps you open on your phone, so only the camera check notices a distraction, and only a phone in frame (person-absent is ignored). Undo looks at the last 500 expenses.
 
-## Upgrading
-Paste the new `Code.gs`, run `installTriggers()`, then Deploy > Manage deployments > Edit > New version, and push the `web/` files.
+- One user.
+- One code per hour. Exact times stay in `LOG`.
+- Days are assumed to have 24 hours, so daylight-saving days are off by an hour.
+- SGD only.
+- Undo reaches the last 500 expenses.
+- The page can't see which apps you use, only a phone in the picture. Leaving the desk isn't noticed.
+- Google gives scheduled scripts on free accounts 90 minutes of running time a day.
 
-## Test
-`node test/logic.test.js` and `node test/glue.test.js`
+## Development
+
+```text
+apps-script/Code.gs   the whole backend, pasted into Apps Script
+web/index.html        the whole web page
+web/sw.js             opens the page offline and handles notification clicks
+docs/                 the dashboard formulas and the pictures in this README
+test/logic.test.js    tests for the pure logic
+test/glue.test.js     tests for the sheet, email and request handling
+```
+
+Run the tests with Node. There is nothing to install. They run `Code.gs` outside Google, with small in-memory stand-ins for the Google services where needed.
+
+```sh
+node test/logic.test.js
+node test/glue.test.js
+```
+
+To try the page locally, run this and open `http://localhost:8000`:
+
+```sh
+python3 -m http.server 8000 -d web
+```
+
+Comments starting `ponytail:` mark deliberate shortcuts and when to revisit them.
