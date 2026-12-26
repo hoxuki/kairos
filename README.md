@@ -10,6 +10,8 @@
 ## How it works
 Inputs: the web app buttons (phone/laptop), MacroDroid on Android (unlock, app launched/closed), the laptop camera focus check, DBS alert emails imported from Gmail, and Google Pay notifications forwarded by MacroDroid. All go to an Apps Script web app, which logs activity changes to the `LOG` tab and fills the sheet. Each hour cell gets the activity with the majority of minutes in that hour (from `LOG`), on every change and hourly. No build, no deps.
 
+**Nothing is guessed for long:** an activity with no update for 12 hours (`STALE_H` in `Code.gs`) stops filling hours, and they stay blank until the next tap. Tapping the same activity again renews it.
+
 **Hand edits win:** a value you type into an hour cell gets a `manual` cell note and the tracker leaves it alone. Clear the cell to hand it back.
 
 ## Setup

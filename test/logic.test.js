@@ -19,6 +19,12 @@ assert.strictEqual(r[2], null); assert.strictEqual(r[3], 7);
 r = hourCodes([{ t: D, code: 2 }, { t: D + 90 * MIN, code: 9 }], D, D + 100 * MIN);
 assert.strictEqual(r[1], 2); // 30 min of 2 vs 10 min of 9 so far
 assert.strictEqual(r[2], null); assert.strictEqual(r[23], null);
+// one forgotten tap must not fill the following days: it stops after 12h, also across midnight
+r = hourCodes([{ t: D + 6 * H, code: 3 }], D, D + 24 * H);
+assert.strictEqual(r[17], 3); assert.strictEqual(r[18], null);
+r = hourCodes([{ t: D - 5 * H, code: 3 }], D, D + 24 * H);
+assert.strictEqual(r[6], 3); assert.strictEqual(r[7], null);
+assert.ok(hourCodes([{ t: D - 30 * H, code: 3 }], D, D + 24 * H).every(c => c === null));
 // app events
 let s = applyEvent(st(2), { type: 'app', app: 'TikTok', state: 'open' });
 assert.strictEqual(eff(s), 9);

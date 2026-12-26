@@ -131,7 +131,7 @@ function unqueue(item) {
   return saveQueue(q);
 }
 const waiting = () => queue().length + ' waiting' + (stuck ? ' (' + stuck + ')' : '');
-const nowText = () => queue().length ? 'Saved offline, ' + waiting() : view ? 'Now: ' + view.label : '';
+const nowText = () => queue().length ? 'Saved offline, ' + waiting() : !view ? '' : view.stale ? 'No tap for over 12 hours. What are you doing now?' : 'Now: ' + view.label;
 function dropped(item, why) {
   const d = $('dropped');
   d.hidden = false;
@@ -168,7 +168,7 @@ async function flush() {
 // what the server said, with taps still in the queue laid on top
 function optimistic(v) {
   const set = queue().filter(x => x.type === 'set').pop();
-  return set ? { ...v, base: set.code, override: null, effective: set.code, label: LEGEND[set.code] } : v;
+  return set ? { ...v, base: set.code, override: null, stale: false, effective: set.code, label: LEGEND[set.code] } : v;
 }
 function apply(j) { // every state reply from the server comes through here
   const { today, expense, ...v } = j;
@@ -183,8 +183,8 @@ function render(s) {
   const g = $('grid'); g.textContent = '';
   LEGEND.forEach((label, i) => {
     const b = document.createElement('button');
-    b.type = 'button'; b.className = i === s.effective ? 'on' : '';
-    b.setAttribute('aria-pressed', i === s.effective);
+    b.type = 'button'; const on = i === s.effective && !s.stale; b.className = on ? 'on' : '';
+    b.setAttribute('aria-pressed', on);
     const n = document.createElement('b'); n.textContent = i;
     const t = document.createElement('span'); t.textContent = label;
     n.style.color = COLORS[i]; // doubles as the legend of the Today strips

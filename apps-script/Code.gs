@@ -4,6 +4,7 @@ var FOCUS = [1, 2, 3];
 var DISTRACT_APPS = ['tiktok', 'instagram', 'youtube', 'reddit', 'x', 'facebook', 'mobile legends: bang bang', 'genshin impact', 'clash royale', 'clash of clans'];
 var MESSAGING_APPS = ['whatsapp', 'telegram', 'messages', 'discord', 'signal'];
 var QUIET = [0, 5]; // [from, to) hours (spreadsheet time zone) in which a phone unlock does not end Sleep
+var STALE_H = 12; // an activity with no update for this long stops filling hours (they stay blank)
 var CATEGORIES = ['FOOD', 'TRANSPORT', 'EDUCATION', 'HEALTH', 'SHOPPING', 'MISCALLENEOUS'];
 var EXPENSE_COL = { FOOD: 2, TRANSPORT: 3, EDUCATION: 4, HEALTH: 5, SHOPPING: 6, MISCALLENEOUS: 7 };
 var EXPENSE_KEYWORDS = [ // matched at the start of a word; first match wins
@@ -110,14 +111,11 @@ function findDuplicate(rows, e) {
 // events: sorted [{t, code}]. Returns 24 codes (or null) for the day starting dayStartMs.
 // ponytail: assumes 24 fixed hours; DST days (none in Singapore) would drift.
 function hourCodes(events, dayStartMs, nowMs) {
-  var H = 3600000, pts = [], prior = null, out = [];
-  events.forEach(function (e) { if (e.t <= dayStartMs) prior = e.code; });
-  if (prior != null) pts.push({ t: dayStartMs, code: prior });
-  events.forEach(function (e) { if (e.t > dayStartMs) pts.push(e); });
+  var H = 3600000, pts = events, out = [];
   for (var h = 0; h < 24; h++) {
     var hs = dayStartMs + h * H, he = Math.min(hs + H, nowMs), mins = {}, best = null, bm = 0;
     for (var i = 0; i < pts.length && he > hs; i++) {
-      var a = Math.max(pts[i].t, hs), b = Math.min(i + 1 < pts.length ? pts[i + 1].t : Infinity, he);
+      var a = Math.max(pts[i].t, hs), b = Math.min(i + 1 < pts.length ? pts[i + 1].t : Infinity, pts[i].t + STALE_H * H, he);
       if (b > a) mins[pts[i].code] = (mins[pts[i].code] || 0) + (b - a);
     }
     for (var c in mins) if (mins[c] > bm) { bm = mins[c]; best = Number(c); }
@@ -178,7 +176,10 @@ function _sheet(name) {
 }
 function _str(v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; }
 function _out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
-function _view(s) { var e = _eff(s); return { ok: true, base: s.base, override: s.override, effective: e, label: LEGEND[e], legend: LEGEND }; }
+function _view(s) {
+  var e = _eff(s);
+  return { ok: true, base: s.base, override: s.override, effective: e, label: LEGEND[e], legend: LEGEND, stale: !(Date.now() - s.baseT < STALE_H * 3600000) };
+}
 function _authed(t) { var k = _props().getProperty('TOKEN'); return !!k && t === k; }
 function _retry(x) { console.error(x); return { ok: false, error: String((x && x.message) || x), retry: true }; }
 
@@ -264,7 +265,7 @@ function _handle(d) {
     _writeRecent(ev.t);
     return _view(n);
   }
-  var changed = _eff(n) !== _eff(s);
+  var changed = ev.type === 'set' || _eff(n) !== _eff(s); // tapping the same activity again renews it (STALE_H)
   if (!changed && ['base', 'override', 'overrideSource', 'phoneApp'].every(function (k) { return n[k] == s[k]; })) return _view(s);
   if (changed) _log(n, ev.type, note);
   _save(n);

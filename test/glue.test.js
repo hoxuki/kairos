@@ -114,6 +114,18 @@ assert.strictEqual(w.post({ type: 'wake' }).effective, 0);
 assert.strictEqual(w.writes, n);
 assert.strictEqual(w.post({ type: 'set', code: 7 }).effective, 7); // the web button still works
 
+// a tap left alone goes stale and stops filling the grid; tapping the same activity again renews it
+w = world();
+assert.strictEqual(w.post({ type: 'set', code: 3 }).stale, false); // Wed noon
+w.Clock.t = +new Date(2027, 2, 12, 9, 30); // Fri
+w.gs.tick();
+assert.strictEqual(w.gs.doGet({ parameter: { token: 'k' } }).stale, true);
+const filled = d => w.time.range(w.gs._dayRow(w.time, new w.Clock(2027, 2, d)), 2, 1, 24).getValues()[0].filter(v => v !== '').length;
+assert.deepStrictEqual([11, 12].map(filled), [0, 0]);
+assert.strictEqual(w.post({ type: 'set', code: 3 }).stale, false);
+w.Clock.t += 10 * MIN; w.gs.tick();
+assert.strictEqual(filled(12), 1);
+
 // only phoneApp changed: STATE saved, no LOG row
 w = world();
 w.post({ type: 'set', code: 8 });
