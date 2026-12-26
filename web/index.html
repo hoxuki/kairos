@@ -312,7 +312,7 @@ function renderRecent() {
     const what = 'S$' + x.amount.toFixed(2) + (x.original ? ' (' + x.original + ')' : '') + ' ' + x.category + (x.merchant ? ', ' + x.merchant : '');
     text.textContent = what + ' - ' + x.status;
     li.append(text);
-    const type = x.status === 'ok' ? 'undo' : x.status === 'undone' || x.status === 'duplicate' ? 'restore' : '';
+    const type = x.status === 'ok' ? 'undo' : x.status === 'undone' ? 'restore' : '';
     if (type) {
       const b = document.createElement('button');
       b.type = 'button'; b.textContent = type === 'undo' ? 'Undo' : 'Restore';
@@ -358,7 +358,7 @@ function show() {
 window.addEventListener('online', () => flush().then(refreshToday));
 $('showSettings').onclick = e => { e.preventDefault(); show.force = true; $('settings').hidden = false; $('url').value = store.get('url'); };
 $('settingsForm').onsubmit = e => { e.preventDefault(); store.set('url', $('url').value.trim()); store.set('token', $('token').value.trim()); show.force = false; show(); };
-$('wake').onclick = () => add({ type: 'set', code: 7 }); // not `wake`: the button must work during quiet hours too
+$('wake').onclick = () => add({ type: 'set', code: 7 }); // Essentials
 $('expense').onsubmit = async e => {
   e.preventDefault();
   const raw = $('amt').value.trim(); // "1,234.50" is thousands, "12,50" is a decimal comma

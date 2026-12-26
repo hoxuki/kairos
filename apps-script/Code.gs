@@ -1,9 +1,6 @@
 // KAIROS (Keeps An Intelligent Record Of Self): auto time + expense tracker backend. Paste into Extensions > Apps Script of your tracker spreadsheet.
 var LEGEND = ['Sleep', 'School/Work', 'Study/Learning','Projects', 'Exercise', 'Faith', 'Social', 'Essentials', 'Rest', 'Wasted'];
 var FOCUS = [1, 2, 3];
-var DISTRACT_APPS = ['tiktok', 'instagram', 'youtube', 'reddit', 'x', 'facebook', 'mobile legends: bang bang', 'genshin impact', 'clash royale', 'clash of clans'];
-var MESSAGING_APPS = ['whatsapp', 'telegram', 'messages', 'discord', 'signal'];
-var QUIET = [0, 5]; // [from, to) hours (spreadsheet time zone) in which a phone unlock does not end Sleep
 var STALE_H = 12; // an activity with no update for this long stops filling hours (they stay blank)
 var CATEGORIES = ['FOOD', 'TRANSPORT', 'EDUCATION', 'HEALTH', 'SHOPPING', 'MISCALLENEOUS'];
 var EXPENSE_COL = { FOOD: 2, TRANSPORT: 3, EDUCATION: 4, HEALTH: 5, SHOPPING: 6, MISCALLENEOUS: 7 };
@@ -23,51 +20,30 @@ var PLAN_WORDS = [ // timetable label -> legend code; whole words, first match w
 ];
 var TIME_SHEET = 'TIME TRACKER', EXP_SHEET = 'EXPENDATURE TRACKER', LOG_SHEET = 'LOG'; // must match your tab names exactly
 var LEDGER_SHEET = 'EXPENSE LOG'; // created automatically
+var DASH_SHEET = 'DASHBOARD'; // optional; formulas only
 var DBS_SENDERS = ['ibanking.alert@dbs.com', 'paylah.alert@dbs.com']; // check the From: address of a DBS alert in your inbox and fix if different
 var DBS_LABEL = 'kairos-logged';
 var FOREIGN = 'USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY|HKD|TWD|KRW|THB|MYR|IDR|PHP|VND|INR';
 var SIGNS = { 'US$': 'USD', 'A$': 'AUD', 'HK$': 'HKD', 'NT$': 'TWD', '\u20AC': 'EUR', '\u00A3': 'GBP' };
 
 // ---------- pure logic (testable in node) ----------
-function _norm(s) { return String(s || '').toLowerCase().trim(); }
-function _in(list, s) { return list.indexOf(_norm(s)) >= 0; }
 function _eff(s) { return s.override != null ? s.override : s.base; }
 function _round(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
 function _safe(s) { return /^[=+\-@]/.test(s) ? "'" + s : s; } // outside text must never become a formula
 
-function isQuiet(h) { return QUIET[0] <= QUIET[1] ? h >= QUIET[0] && h < QUIET[1] : h >= QUIET[0] || h < QUIET[1]; }
-
 // client timestamp of an offline-queued item, trusted only if at most maxAge old (default 48h)
 function eventTime(t, now, maxAge) { return typeof t === 'number' && isFinite(t) && t <= now && t >= now - (maxAge || 172800000) ? t : now; }
 
+// `set` = a tap; `camera` = a focus check. A phone in frame during focus work counts as Wasted until it is gone.
+// ponytail: person-absent is ignored (only phone-in-frame counts); add if away-from-desk should matter.
 function applyEvent(state, ev) {
-  var s = Object.assign({}, state, { override: state.override == null ? null : state.override,
-            overrideSource: state.overrideSource || null, phoneApp: state.phoneApp || null });
-  var focus = FOCUS.indexOf(s.base) >= 0;
-  function clear() { s.override = null; s.overrideSource = null; }
-  if (ev.type === 'set') { s.base = ev.code; s.baseT = ev.t; clear(); }
-  else if (ev.type === 'wake') { if (s.base === 0) { s.base = 7; s.baseT = ev.t; clear(); } } // no-op unless asleep: phone unlocks fire this all day
-  else if (ev.type === 'app') {
-    if (ev.state === 'open') {
-      s.phoneApp = ev.app;
-      var msg = _in(MESSAGING_APPS, ev.app);
-      if (msg || _in(DISTRACT_APPS, ev.app)) {
-        if (focus) { s.override = msg ? 6 : 9; s.overrideSource = 'app'; }
-      } else if (s.overrideSource === 'app') clear(); // the foreground app changed
-    } else if (ev.state === 'close' && _norm(ev.app) === _norm(s.phoneApp)) { // a late close of an earlier app is ignored
-      s.phoneApp = null;
-      if (s.overrideSource === 'app' || s.overrideSource === 'camera') clear();
-    }
-  } else if (ev.type === 'camera') {
-    // ponytail: person-absent is ignored (only phone-in-frame counts); add if away-from-desk should matter.
-    if (ev.phone && focus && s.override == null) {
-      s.override = _in(MESSAGING_APPS, s.phoneApp) ? 6 : 9; s.overrideSource = 'camera';
-    } else if (!ev.phone && s.overrideSource === 'camera') clear();
-  }
+  var s = Object.assign({}, state, { override: null });
+  if (ev.type === 'set') { s.base = ev.code; s.baseT = ev.t; }
+  else if (ev.phone && FOCUS.indexOf(s.base) >= 0) s.override = 9;
   return s;
 }
 
-// 12.5, "S$12.50", "USD20" or a whole bank notification -> {amount, currency}, else null. SGD wins over foreign amounts.
+// 12.5, "S$12.50", "USD20" or a whole bank alert -> {amount, currency}, else null. SGD wins over foreign amounts.
 function parseMoney(v) {
   var s = String(v == null ? '' : v).trim(), num = '\\s?(\\d[\\d,]*(?:\\.\\d+)?)', m;
   var n = function (x) { return Number(x.replace(/,/g, '')); };
@@ -96,17 +72,6 @@ function _categorize(m) {
   for (var i = 0; i < EXPENSE_KEYWORDS.length; i++)
     if (new RegExp('(^|[^a-z0-9])(' + EXPENSE_KEYWORDS[i][0].join('|') + ')', 'i').test(m)) return EXPENSE_KEYWORDS[i][1];
   return 'MISCALLENEOUS';
-}
-
-// The same payment seen twice (phone notification + DBS email). rows: ledger rows; each can absorb one duplicate.
-function findDuplicate(rows, e) {
-  var taken = {};
-  rows.forEach(function (r) { if (r.dupOf) taken[r.dupOf] = true; });
-  return rows.filter(function (r) {
-    return r.status === 'ok' && !taken[r.id] && r.id !== e.id &&
-      ((r.source === 'dbs' && e.source === 'notification') || (r.source === 'notification' && e.source === 'dbs')) &&
-      Math.abs(r.amount - e.amount) < 0.005 && Math.abs(r.t - e.t) <= 600000;
-  })[0] || null;
 }
 
 // events: sorted [{t, code}]. Returns 24 codes (or null) for the day starting dayStartMs.
@@ -163,7 +128,7 @@ function daySummary(hours, plan) {
 function _props() { return PropertiesService.getScriptProperties(); }
 function _load(raw) {
   if (raw === undefined) raw = _props().getProperty('STATE');
-  return raw ? JSON.parse(raw) : { base: 0, override: null, overrideSource: null, phoneApp: null };
+  return raw ? JSON.parse(raw) : { base: 0, override: null };
 }
 function _save(s) { _props().setProperty('STATE', JSON.stringify(s)); }
 function _ss() { return SpreadsheetApp.getActiveSpreadsheet(); }
@@ -215,12 +180,12 @@ function doPost(e) {
 function _handle(d) {
   var now = Date.now(), bad = function (m) { return { ok: false, error: m }; };
   if (d.type === 'expense') {
-    var money = parseMoney(d.amount != null ? d.amount : d.text); // `text` = forwarded bank notification
+    var money = parseMoney(d.amount);
     if (!money || !(money.amount > 0) || money.amount > (money.currency === 'SGD' ? 1e6 : 1e10)) return bad('bad amount');
-    var merchant = _str(d.merchant || d.text, 80), cat = _str(d.category, 20).toUpperCase();
+    var merchant = _str(d.merchant, 80), cat = _str(d.category, 20).toUpperCase();
     if (cat && CATEGORIES.indexOf(cat) < 0) return bad('bad category');
     var rec = _record({ id: _str(d.id, 64) || Utilities.getUuid(), t: eventTime(d.t, now, 31 * 86400000), money: money,
-      category: cat || _categorize(merchant), merchant: merchant, source: d.text ? 'notification' : 'web' });
+      category: cat || _categorize(merchant), merchant: merchant, source: 'web' });
     var v = _view(_load());
     v.expense = { id: rec.id, amount: rec.amount, category: rec.category, status: rec.status };
     return v;
@@ -229,7 +194,7 @@ function _handle(d) {
     var id = _str(d.id, 64), row = _ledgerRows(500).filter(function (r) { return r.id === id; })[0];
     if (!row) return bad('not found');
     if (d.type === 'undo' && row.status === 'ok') _bump(row, -1, 'undone');
-    if (d.type === 'restore' && (row.status === 'undone' || row.status === 'duplicate')) _bump(row, 1, 'ok');
+    if (d.type === 'restore' && row.status === 'undone') _bump(row, 1, 'ok');
     return _view(_load());
   }
   if (d.type === 'timetable') {
@@ -239,17 +204,10 @@ function _handle(d) {
     return _view(_load());
   }
 
-  var s = _load(), note = '', ev;
+  var s = _load(), ev;
   if (d.type === 'set') {
     if (!(typeof d.code === 'number' && d.code % 1 === 0 && d.code >= 0 && d.code <= 9)) return bad('bad code');
     ev = { type: 'set', code: d.code, t: eventTime(d.t, now) };
-  } else if (d.type === 'wake') {
-    if (isQuiet(Number(Utilities.formatDate(new Date(now), _tz(), 'H')))) return _view(s);
-    ev = { type: 'wake', t: now };
-  } else if (d.type === 'app') {
-    var app = _str(d.app, 40);
-    if (!app || (d.state !== 'open' && d.state !== 'close')) return bad('bad app');
-    ev = { type: 'app', app: app, state: d.state }; note = app + ' ' + d.state;
   } else if (d.type === 'camera') ev = { type: 'camera', phone: d.phone === true };
   else return bad('bad type');
 
@@ -269,13 +227,10 @@ function _handle(d) {
     _save(n);
     return _view(n);
   }
-  var changed = ev.type === 'set' || _eff(n) !== _eff(s); // tapping the same activity again renews it (STALE_H)
-  if (!changed && ['base', 'override', 'overrideSource', 'phoneApp'].every(function (k) { return n[k] == s[k]; })) return _view(s);
-  if (changed) {
-    _fill(now, [{ t: now, code: _eff(n) }]); // today only; the hourly tick settles yesterday
-    _log(n, ev.type, note, now);
-    SpreadsheetApp.flush();
-  }
+  if (ev.type !== 'set' && _eff(n) === _eff(s)) return _view(s); // tapping the same activity again does count: it renews it (STALE_H)
+  _fill(now, [{ t: now, code: _eff(n) }]); // today only; the hourly tick settles yesterday
+  _log(n, ev.type, '', now);
+  SpreadsheetApp.flush();
   _save(n);
   return _view(n);
 }
@@ -319,18 +274,18 @@ function _day(sheet, date, width) {
 function _ledger() {
   var sh = _ss().getSheetByName(LEDGER_SHEET);
   if (!sh) sh = _ss().insertSheet(LEDGER_SHEET);
-  if (sh.getLastRow() === 0) sh.appendRow(['id', 'time', 'amount', 'category', 'merchant', 'source', 'status', 'original', 'dupOf']);
+  if (sh.getLastRow() === 0) sh.appendRow(['id', 'time', 'amount', 'category', 'merchant', 'source', 'status', 'original']);
   return sh;
 }
 
-// ponytail: ids and duplicates are only looked up in the last n (500) rows; older ones can't be undone or deduped.
+// ponytail: ids are only looked up in the last n (500) rows; older ones can't be undone.
 function _ledgerRows(n) {
   var sh = _ss().getSheetByName(LEDGER_SHEET), last = sh ? sh.getLastRow() : 0;
   if (last < 2) return [];
   var start = Math.max(2, last - n + 1);
-  return sh.getRange(start, 1, last - start + 1, 9).getValues().map(function (v, i) {
+  return sh.getRange(start, 1, last - start + 1, 8).getValues().map(function (v, i) {
     return { row: start + i, id: String(v[0]), t: v[1] instanceof Date ? v[1].getTime() : 0, amount: Number(v[2]) || 0,
-      category: v[3], merchant: String(v[4]), source: v[5], status: v[6], original: String(v[7]), dupOf: String(v[8]) };
+      category: v[3], merchant: String(v[4]), source: v[5], status: v[6], original: String(v[7]) };
   });
 }
 
@@ -376,13 +331,13 @@ function _record(e) {
   if (old && old.status !== 'failed') return old;
   var x = { id: e.id, t: e.t, amount: _toSgd(e.money.amount, e.money.currency), category: e.category,
     merchant: e.merchant.replace(/;/g, ',').trim(), source: e.source };
-  var dup = findDuplicate(rows, x), sh = rows.length ? _sheet(LEDGER_SHEET) : _ledger();
-  var values = [_safe(x.id), new Date(x.t), x.amount, x.category, _safe(x.merchant), x.source, dup ? 'duplicate' : 'failed',
-    e.money.currency === 'SGD' ? '' : e.money.currency + ' ' + e.money.amount, dup ? _safe(dup.id) : ''];
-  if (old) sh.getRange(old.row, 1, 1, 9).setValues([values]); else sh.appendRow(values);
+  var sh = rows.length ? _sheet(LEDGER_SHEET) : _ledger();
+  var values = [_safe(x.id), new Date(x.t), x.amount, x.category, _safe(x.merchant), x.source, 'failed',
+    e.money.currency === 'SGD' ? '' : e.money.currency + ' ' + e.money.amount];
+  if (old) sh.getRange(old.row, 1, 1, 8).setValues([values]); else sh.appendRow(values);
   x.row = old ? old.row : rows.length ? rows[rows.length - 1].row + 1 : 2;
-  if (!dup) _bump(x, 1, 'ok');
-  x.status = dup ? 'duplicate' : 'ok';
+  _bump(x, 1, 'ok');
+  x.status = 'ok';
   return x;
 }
 
@@ -468,7 +423,7 @@ function tick() { _fill(Date.now() - 86400000); }
 
 // ---------- timetable and today ----------
 function _timetables() {
-  var own = [TIME_SHEET, EXP_SHEET, LOG_SHEET, LEDGER_SHEET];
+  var own = [TIME_SHEET, EXP_SHEET, LOG_SHEET, LEDGER_SHEET, DASH_SHEET];
   return _ss().getSheets().filter(function (sh) { return own.indexOf(sh.getName()) < 0 && String(sh.getRange('B1').getDisplayValue()).trim().toUpperCase() === 'MONDAY'; })
     .map(function (sh) { return sh.getName(); });
 }
@@ -518,19 +473,24 @@ function installTriggers() {
   ScriptApp.newTrigger('importDbsEmails').timeBased().everyMinutes(15).create();
 }
 
-// Copies both tracker tabs (if they hold anything) before setupYear clears them. Never overwrites an earlier copy.
+// Copies both tracker tabs and the dashboard (if they hold anything) before setupYear clears them. Never overwrites an earlier copy.
 function _archive(year) {
   var t = _sheet(TIME_SHEET), x = _sheet(EXP_SHEET), ss = _ss();
   var used = function (sh, col, width) {
     return sh.getRange(2, col, sh.getMaxRows() - 1, width).getValues().some(function (r) { return r.some(function (v) { return v !== ''; }); });
   };
   if (!used(t, 2, 25) && !used(x, 2, 6) && !used(x, 9, 1)) return;
-  [t, x].forEach(function (sh) {
-    var first = sh.getRange(2, 1).getValue();
-    var base = sh.getName() + ' ' + (first instanceof Date ? Utilities.formatDate(first, _tz(), 'yyyy') : year - 1), name = base;
+  var first = t.getRange(2, 1).getValue(), was = first instanceof Date ? Utilities.formatDate(first, _tz(), 'yyyy') : year - 1;
+  var keep = function (sh) {
+    var base = sh.getName() + ' ' + was, name = base;
     for (var i = 2; ss.getSheetByName(name); i++) name = base + ' (' + i + ')';
-    sh.copyTo(ss).setName(name);
-  });
+    return sh.copyTo(ss).setName(name);
+  };
+  keep(t); keep(x);
+  var dash = ss.getSheetByName(DASH_SHEET);
+  if (!dash) return;
+  var v = dash.getDataRange().getValues(); // its formulas follow the live tabs, so the copy gets plain values
+  keep(dash).getRange(1, 1, v.length, v[0].length).setValues(v);
 }
 
 function setupYear(year) {
@@ -559,4 +519,4 @@ function setupYear(year) {
 }
 
 if (typeof module !== 'undefined') module.exports = { applyEvent: applyEvent, hourCodes: hourCodes, parseMoney: parseMoney, parseDbsAlert: parseDbsAlert,
-  categorize: _categorize, isQuiet: isQuiet, eventTime: eventTime, findDuplicate: findDuplicate, planCode: planCode, planDay: planDay, daySummary: daySummary, LEGEND: LEGEND };
+  categorize: _categorize, eventTime: eventTime, planCode: planCode, planDay: planDay, daySummary: daySummary, LEGEND: LEGEND };

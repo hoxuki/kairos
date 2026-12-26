@@ -16,7 +16,7 @@ function world() {
     const sh = { name, cells: new Map(), notes: new Map(), merges: [] };
     const key = (r, c) => r + ',' + c;
     const last = () => Math.max(0, ...[...sh.cells.keys()].map(k => Number(k.split(',')[0])));
-    const get = (r, c) => sh.cells.has(key(r, c)) ? sh.cells.get(key(r, c)) : '';
+    const get = (r, c) => { const v = sh.cells.get(key(r, c)); return typeof v === 'function' ? v() : v === undefined ? '' : v; }; // a function stands for a formula
     const set = (r, c, v) => {
       w.writes++;
       if (typeof v === 'string' && v[0] === "'") v = v.slice(1); // like Sheets: the apostrophe marks text and is not part of it
@@ -39,13 +39,14 @@ function world() {
     };
     const api = {
       sh, get, set, range,
-      getName: () => sh.name, setName: n => { sh.name = n; },
+      getName: () => sh.name, setName: n => { sh.name = n; return api; },
       getRange: (a, b, c, d) => {
         if (typeof a !== 'string') return range(a, b, c, d);
         const [from, to] = a.split(':').map(A1);
         return range(from[0], from[1], to ? to[0] - from[0] + 1 : 1, to ? to[1] - from[1] + 1 : 1);
       },
       getLastRow: last, getMaxRows: () => 400,
+      getDataRange: () => range(1, 1, last(), Math.max(...[...sh.cells.keys()].map(k => Number(k.split(',')[1])))),
       appendRow: vs => { const r = last() + 1; vs.forEach((v, j) => set(r, j + 1, v)); },
       copyTo: () => {
         const copy = sheet('Copy of ' + sh.name);
@@ -74,7 +75,7 @@ function world() {
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ setMimeType: () => JSON.parse(s) }) },
     Utilities: {
       getUuid: () => 'uuid-' + Math.random(), sleep() {},
-      formatDate: (d, tz, f) => f === 'H' ? String(d.getHours()) : f === 'yyyy' ? String(d.getFullYear()) : d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
+      formatDate: (d, tz, f) => f === 'yyyy' ? String(d.getFullYear()) : d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
       parseDate: s => { const [y, m, d] = s.split('-').map(Number); return new Clock(y, m - 1, d); },
     },
     GmailApp: {
@@ -100,19 +101,16 @@ function world() {
   return w;
 }
 
-// an unlock that changes nothing, and one in quiet hours, write nothing
+// a camera check that changes nothing writes nothing; one that does is logged and undone again
 let w = world();
 w.post({ type: 'set', code: 2 });
-let n = w.writes;
-assert.ok(w.post({ type: 'wake' }).ok);
+let n = w.writes, rows = w.logRows();
 assert.ok(w.post({ type: 'camera', phone: false }).ok);
 assert.strictEqual(w.writes, n);
-w.post({ type: 'set', code: 0 });
-w.Clock.t = +new Date(2027, 2, 11, 3, 0);
-n = w.writes;
-assert.strictEqual(w.post({ type: 'wake' }).effective, 0);
-assert.strictEqual(w.writes, n);
-assert.strictEqual(w.post({ type: 'set', code: 7 }).effective, 7); // the web button still works
+assert.strictEqual(w.post({ type: 'camera', phone: true }).effective, 9);
+n = w.writes; w.post({ type: 'camera', phone: true }); assert.strictEqual(w.writes, n);
+assert.strictEqual(w.post({ type: 'camera', phone: false }).effective, 2);
+assert.strictEqual(w.logRows(), rows + 2);
 
 // a tap left alone goes stale and stops filling the grid; tapping the same activity again renews it
 w = world();
@@ -125,14 +123,6 @@ assert.deepStrictEqual([11, 12].map(filled), [0, 0]);
 assert.strictEqual(w.post({ type: 'set', code: 3 }).stale, false);
 w.Clock.t += 10 * MIN; w.gs.tick();
 assert.strictEqual(filled(12), 1);
-
-// only phoneApp changed: STATE saved, no LOG row
-w = world();
-w.post({ type: 'set', code: 8 });
-let rows = w.logRows();
-w.post({ type: 'app', app: 'Chrome', state: 'open' });
-assert.strictEqual(w.logRows(), rows);
-assert.ok(w.props.get('STATE').includes('Chrome'));
 
 // expense -> undo -> restore, on top of a hand-typed total
 w = world();
@@ -151,7 +141,6 @@ assert.strictEqual(w.post({ type: 'expense', amount: 'abc' }).retry, undefined);
 // outside text never becomes a formula (the fake throws on a bare "=")
 assert.ok(w.post({ type: 'expense', amount: 1, merchant: '=HYPERLINK("x")', id: '=1' }).ok);
 assert.ok(w.post({ type: 'undo', id: '=1' }).ok);
-assert.ok(w.post({ type: 'app', app: '=cmd', state: 'open' }).ok);
 
 // foreign currency: converted, original kept, last known rate as fallback, no rate -> retry
 w = world();
@@ -187,15 +176,6 @@ assert.deepStrictEqual(w.statuses(), ['failed']);
 w.exp.set(w.row(), 1, new w.Clock());
 w.gs.importDbsEmails(); w.gs.importDbsEmails();
 assert.deepStrictEqual(w.statuses(), ['ok']); assert.strictEqual(w.food(), 5);
-
-// notification + email is one payment; two equal payments match one to one
-w = world();
-w.post({ type: 'expense', text: 'You paid SGD 5.00 to KOPI' });
-w.post({ type: 'expense', text: 'You paid SGD 5.00 to KOPI' });
-w.mail('a', 'SGD5.00', 'KOPI', w.Clock.t + MIN); w.mail('b', 'SGD5.00', 'KOPI', w.Clock.t + 2 * MIN); w.mail('c', 'SGD5.00', 'KOPI', w.Clock.t + 3 * MIN);
-w.gs.importDbsEmails();
-assert.deepStrictEqual(w.statuses(), ['ok', 'ok', 'duplicate', 'duplicate', 'ok']);
-assert.strictEqual(w.food(), 15);
 
 // a typed hour survives writeDay; clearing it hands it back
 w = world();
@@ -296,16 +276,18 @@ assert.strictEqual(w.gs.doGet({ parameter: { token: 'k' } }).legend.length, 10);
 // setupYear imports pending mail, archives before clearing, and never overwrites an archive
 w = world();
 w.time.set(w.row(), 2, 7); w.time.sh.notes.set(w.row() + ',2', 'manual');
+const dash = w.add('DASHBOARD'); dash.sh.cells.set('1,1', () => w.time.get(70, 2)); // follows the live tab
 w.mail('late', 'SGD8.00', 'kopi');
 w.Clock.t += 5 * MIN;
 w.gs.setupYear(2028);
 const old = w.tab('TIME TRACKER 2027'), oldExp = w.tab('EXPENDATURE TRACKER 2027');
 assert.strictEqual(old.get(69 + 1, 2), 7);
 assert.strictEqual(oldExp.get(70, 2), 8);
+assert.deepStrictEqual([w.tab('DASHBOARD 2027').get(1, 1), dash.get(1, 1)], [7, '']); // the copy keeps last year's figures
 assert.strictEqual(w.time.get(70, 2), ''); assert.strictEqual(w.exp.get(70, 2), ''); assert.strictEqual(w.time.sh.notes.size, 0);
 assert.strictEqual(w.time.get(2, 1).getFullYear(), 2028);
 w.gs.setupYear(2028); // nothing to lose: no new copy
-assert.strictEqual(w.tabs.filter(t => / 20\d\d/.test(t.getName())).length, 2);
+assert.strictEqual(w.tabs.filter(t => / 20\d\d/.test(t.getName())).length, 3);
 w.time.set(2, 2, 3); w.gs.setupYear(2028);
 w.time.set(2, 2, 4); w.gs.setupYear(2028);
 assert.strictEqual(w.tab('TIME TRACKER 2028').get(2, 2), 3);

@@ -3,7 +3,7 @@ const m = { exports: {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.gs'), 'utf8'), { module: m });
 const { applyEvent, hourCodes } = m.exports;
 const H = 3600000, MIN = 60000, D = Date.UTC(2027, 0, 1);
-const st = (base, o = {}) => ({ base, override: null, overrideSource: null, phoneApp: null, ...o });
+const st = (base, o = {}) => ({ base, override: null, ...o });
 const eff = s => (s.override ?? s.base);
 
 // carry-over from previous day
@@ -25,40 +25,18 @@ assert.strictEqual(r[17], 3); assert.strictEqual(r[18], null);
 r = hourCodes([{ t: D - 5 * H, code: 3 }], D, D + 24 * H);
 assert.strictEqual(r[6], 3); assert.strictEqual(r[7], null);
 assert.ok(hourCodes([{ t: D - 30 * H, code: 3 }], D, D + 24 * H).every(c => c === null));
-// app events
-let s = applyEvent(st(2), { type: 'app', app: 'TikTok', state: 'open' });
+// camera: a phone in frame during focus work counts as Wasted until it is gone; otherwise it is ignored
+let s = applyEvent(st(2), { type: 'camera', phone: true });
 assert.strictEqual(eff(s), 9);
-s = applyEvent(s, { type: 'app', app: 'TikTok', state: 'close' });
-assert.strictEqual(eff(s), 2);
-assert.strictEqual(eff(applyEvent(st(2), { type: 'app', app: 'whatsapp', state: 'open' })), 6);
-assert.strictEqual(eff(applyEvent(st(8), { type: 'app', app: 'TikTok', state: 'open' })), 8);
-// camera
-s = applyEvent(st(2, { phoneApp: 'WhatsApp' }), { type: 'camera', phone: true });
-assert.strictEqual(eff(s), 6);
+assert.strictEqual(eff(applyEvent(s, { type: 'camera', phone: true })), 9);
 assert.strictEqual(eff(applyEvent(s, { type: 'camera', phone: false })), 2);
-s = applyEvent(st(2), { type: 'app', app: 'tiktok', state: 'open' });
-assert.strictEqual(eff(applyEvent(s, { type: 'camera', phone: false })), 9); // app override kept
-assert.strictEqual(eff(applyEvent(st(2), { type: 'camera', phone: true })), 9);
-assert.strictEqual(eff(applyEvent(st(0), { type: 'wake' })), 7);
-assert.strictEqual(eff(applyEvent(st(2), { type: 'wake' })), 2); // unlock while studying: ignored
+assert.strictEqual(eff(applyEvent(st(8), { type: 'camera', phone: true })), 8);
+// a tap ends the override and records its time, which a camera check keeps
+s = applyEvent(s, { type: 'set', code: 3, t: 5 });
+assert.strictEqual(eff(s), 3); assert.strictEqual(s.baseT, 5);
+assert.strictEqual(applyEvent(s, { type: 'camera', phone: true }).baseT, 5);
 const same = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b); // vm objects have foreign prototypes
-const { parseMoney, parseDbsAlert, categorize, isQuiet, eventTime, findDuplicate, planCode, planDay, daySummary } = m.exports;
-// game labels are matched exactly
-['Mobile Legends: Bang Bang', 'Genshin Impact', 'Clash Royale', 'Clash of Clans'].forEach(app =>
-  assert.strictEqual(eff(applyEvent(st(2), { type: 'app', app, state: 'open' })), 9, app));
-assert.strictEqual(eff(applyEvent(st(2), { type: 'app', app: 'YouTube Music', state: 'open' })), 2);
-// a late WhatsApp close must not end the TikTok override
-s = applyEvent(applyEvent(st(2), { type: 'app', app: 'WhatsApp', state: 'open' }), { type: 'app', app: 'TikTok', state: 'open' });
-s = applyEvent(s, { type: 'app', app: 'WhatsApp', state: 'close' });
-assert.strictEqual(eff(s), 9); assert.strictEqual(s.phoneApp, 'TikTok');
-assert.strictEqual(eff(applyEvent(s, { type: 'app', app: ' tiktok ', state: 'close' })), 2);
-// switching to an unlisted app ends an app override, not a camera one
-assert.strictEqual(eff(applyEvent(s, { type: 'app', app: 'Chrome', state: 'open' })), 2);
-assert.strictEqual(eff(applyEvent(st(2, { override: 9, overrideSource: 'camera' }), { type: 'app', app: 'Chrome', state: 'open' })), 9);
-// baseT: set/wake record it, everything else keeps it
-assert.strictEqual(applyEvent(st(0), { type: 'wake', t: 5 }).baseT, 5);
-assert.strictEqual(applyEvent(st(2, { baseT: 7 }), { type: 'camera', phone: true }).baseT, 7);
-assert.strictEqual(applyEvent(st(2, { baseT: 7 }), { type: 'wake', t: 9 }).baseT, 7);
+const { parseMoney, parseDbsAlert, categorize, eventTime, planCode, planDay, daySummary } = m.exports;
 // money
 const sgd = a => ({ amount: a, currency: 'SGD' });
 same(parseMoney(12.5), sgd(12.5));
@@ -89,29 +67,12 @@ assert.strictEqual(parseDbsAlert('Your OTP is 123456'), null);
 [['GrabFood', 'FOOD'], ['GRAB*A-7XYZ', 'TRANSPORT'], ['BUS/MRT 12345', 'TRANSPORT'], ['Ah Hock Seafood', 'FOOD'],
  ['FAIRPRICE FINEST', 'FOOD'], ['Venus Beauty', 'MISCALLENEOUS'], ['Facebook Ads', 'MISCALLENEOUS'], ['Booking.com', 'MISCALLENEOUS'],
  ['AH HOCK CARROT CAKE', 'FOOD'], ['12 BEVERAGES', 'FOOD'], ['Price Shop', 'MISCALLENEOUS'], ['NUS Coop', 'EDUCATION'], ['Popular Bookstore', 'EDUCATION']].forEach(([name, cat]) => assert.strictEqual(categorize(name), cat, name));
-// quiet hours
-assert.deepStrictEqual([23, 0, 3, 4, 5].map(isQuiet), [false, true, true, true, false]);
 // client timestamps
 const NOW = D;
 assert.strictEqual(eventTime(NOW - H, NOW), NOW - H);
 assert.strictEqual(eventTime(NOW - 48 * H, NOW), NOW - 48 * H);
 assert.strictEqual(eventTime(NOW - 72 * H, NOW, 31 * 24 * H), NOW - 72 * H); // expenses
 [NOW - 49 * H, NOW + 1, '5', undefined, NaN].forEach(t => assert.strictEqual(eventTime(t, NOW), NOW));
-// duplicates: two equal payments, each notification absorbs only one email
-const row = (id, source, t, o = {}) => ({ id, source, t, amount: 5, status: 'ok', dupOf: '', ...o });
-const rows = [row('n1', 'notification', D), row('n2', 'notification', D + MIN)];
-const first = findDuplicate(rows, row('e1', 'dbs', D + 2 * MIN));
-assert.strictEqual(first.id, 'n1');
-rows.push(row('e1', 'dbs', D + 2 * MIN, { status: 'duplicate', dupOf: 'n1' }));
-assert.strictEqual(findDuplicate(rows, row('e2', 'dbs', D + 3 * MIN)).id, 'n2');
-rows.push(row('e2', 'dbs', D + 3 * MIN, { status: 'duplicate', dupOf: 'n2' }));
-assert.strictEqual(findDuplicate(rows, row('e3', 'dbs', D + 4 * MIN)), null);
-const one = [row('n', 'notification', D)];
-assert.strictEqual(findDuplicate(one, row('e', 'dbs', D + 11 * MIN)), null);
-assert.strictEqual(findDuplicate(one, row('e', 'web', D)), null);
-assert.strictEqual(findDuplicate(one, row('e', 'notification', D)), null);
-assert.strictEqual(findDuplicate(one, row('e', 'dbs', D, { amount: 5.01 })), null);
-assert.strictEqual(findDuplicate([row('n', 'notification', D, { status: 'undone' })], row('e', 'dbs', D)), null);
 // timetable labels
 [['Lights Out', 0], ['Stretch + Journal + Plan', 4], ['Breakfast', 7], ['Church Life Group', 5], ['Travel Time', 7], ['Tea Break', 7],
  ['Break', 8], ['CS2030 Lec', 1], ['Project work', 1], ['Projects', 3], ['Study: pre-reading', 2], ['Relationship', 6], ['Running errands', 7],
