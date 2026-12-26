@@ -20,7 +20,7 @@ The web page and the dashboard, with made-up data.
 - **Start:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Setup](#setup)
 - **Use:** [Using it](#using-it) · [Activity codes](#activity-codes) · [Bank alert emails](#bank-alert-emails) · [Timetables](#timetables) · [Dashboard](#dashboard)
 - **Look up:** [Spreadsheet reference](#spreadsheet-reference) · [Customising](#customising) · [Upkeep](#upkeep) · [Troubleshooting](#troubleshooting) · [Limits](#limits)
-- **Background:** [Why "Kairos"](#why-kairos) · [Privacy and security](#privacy-and-security) · [API](#api) · [Development](#development)
+- **Background:** [Why "Kairos"](#why-kairos) · [Privacy and security](#privacy-and-security) · [API](#api) · [Development](#development) · [Licence](#licence)
 
 ## Why "Kairos"
 
@@ -493,3 +493,7 @@ python3 -m http.server 8000 -d web
 ```
 
 Comments starting `ponytail:` mark deliberate shortcuts and when to revisit them.
+
+## Licence
+
+[MIT](LICENSE). You can use, change and share this code as long as you keep the copyright and licence notice. It comes with no warranty.
