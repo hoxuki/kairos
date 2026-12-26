@@ -1,64 +1,110 @@
 // KAIROS (Keeps An Intelligent Record Of Self): auto time + expense tracker backend. Paste into Extensions > Apps Script of your tracker spreadsheet.
 var LEGEND = ['Sleep', 'School/Work', 'Study/Learning','Projects', 'Exercise', 'Faith', 'Social', 'Essentials', 'Rest', 'Wasted'];
 var FOCUS = [1, 2, 3];
-var DISTRACT_APPS = ['tiktok', 'instagram', 'youtube', 'reddit', 'x', 'facebook', 'mobile legends', 'genshin', 'clash'];
+var DISTRACT_APPS = ['tiktok', 'instagram', 'youtube', 'reddit', 'x', 'facebook', 'mobile legends: bang bang', 'genshin impact', 'clash royale', 'clash of clans'];
 var MESSAGING_APPS = ['whatsapp', 'telegram', 'messages', 'discord', 'signal'];
+var QUIET = [0, 5]; // [from, to) hours (spreadsheet time zone) in which a phone unlock does not end Sleep
 var CATEGORIES = ['FOOD', 'TRANSPORT', 'EDUCATION', 'HEALTH', 'SHOPPING', 'MISCALLENEOUS'];
 var EXPENSE_COL = { FOOD: 2, TRANSPORT: 3, EDUCATION: 4, HEALTH: 5, SHOPPING: 6, MISCALLENEOUS: 7 };
-var EXPENSE_KEYWORDS = [ // first match wins
-  [['grab', 'gojek', 'transitlink', 'simplygo', 'comfort'], 'TRANSPORT'],
-  [['mcdonald', 'kopi', 'food', 'restaurant', 'cafe', 'foodpanda', 'deliveroo'], 'FOOD'],
+var EXPENSE_KEYWORDS = [ // matched at the start of a word; first match wins
+  [['grabfood', 'seafood', 'fairprice', 'cold storage', 'sheng siong', 'mcdonald', 'kopi', 'food', 'restaurant', 'cafe', 'foodpanda', 'deliveroo'], 'FOOD'],
+  [['grab', 'gojek', 'transitlink', 'simplygo', 'comfort', 'bus/mrt'], 'TRANSPORT'],
   [['guardian', 'watsons', 'clinic', 'gym', 'hyrox'], 'HEALTH'],
   [['shopee', 'lazada', 'amazon', 'uniqlo'], 'SHOPPING'],
-  [['book', 'nus', 'coursera'], 'EDUCATION']
+  [['books', 'bookstore', 'bookshop', 'nus', 'coursera'], 'EDUCATION']
+];
+var PLAN_WORDS = [ // timetable label -> legend code; whole words, first match wins
+  [0, 'lights out|sleep|taps'], [4, 'exercise|stretch|gym|judo|mma|run'], [5, 'qt|church|svc'], [1, 'work|lec|tut|lab|sec'],
+  [6, 'relationship|social'], [3, 'projects?'], [2, 'study|read|review|revision|homework|preread(ing)?|pre-reading'],
+  [7, 'reveille|wash|breakfast|brunch|lunch|dinner|tea|travel|laundry|chores|grocery|groceries|errands|admin|journal|plan|planning'],
+  [8, 'rest|break|leisure']
 ];
 var TIME_SHEET = 'TIME TRACKER', EXP_SHEET = 'EXPENDATURE TRACKER', LOG_SHEET = 'LOG'; // must match your tab names exactly
+var LEDGER_SHEET = 'EXPENSE LOG'; // created automatically
 var DBS_SENDERS = ['ibanking.alert@dbs.com', 'paylah.alert@dbs.com']; // check the From: address of a DBS alert in your inbox and fix if different
 var DBS_LABEL = 'kairos-logged';
+var FOREIGN = 'USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY|HKD|TWD|KRW|THB|MYR|IDR|PHP|VND|INR';
+var SIGNS = { 'US$': 'USD', 'A$': 'AUD', 'HK$': 'HKD', 'NT$': 'TWD', '\u20AC': 'EUR', '\u00A3': 'GBP' };
 
 // ---------- pure logic (testable in node) ----------
-function _in(list, s) { return list.indexOf(String(s || '').toLowerCase().trim()) >= 0; }
+function _norm(s) { return String(s || '').toLowerCase().trim(); }
+function _in(list, s) { return list.indexOf(_norm(s)) >= 0; }
 function _eff(s) { return s.override != null ? s.override : s.base; }
+function _round(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
+function _safe(s) { return /^[=+\-@]/.test(s) ? "'" + s : s; } // outside text must never become a formula
+
+function isQuiet(h) { return QUIET[0] <= QUIET[1] ? h >= QUIET[0] && h < QUIET[1] : h >= QUIET[0] || h < QUIET[1]; }
+
+// client timestamp of an offline-queued item, trusted only if at most maxAge old (default 48h)
+function eventTime(t, now, maxAge) { return typeof t === 'number' && isFinite(t) && t <= now && t >= now - (maxAge || 172800000) ? t : now; }
 
 function applyEvent(state, ev) {
-  var s = { base: state.base, override: state.override == null ? null : state.override,
-            overrideSource: state.overrideSource || null, phoneApp: state.phoneApp || null };
+  var s = Object.assign({}, state, { override: state.override == null ? null : state.override,
+            overrideSource: state.overrideSource || null, phoneApp: state.phoneApp || null });
   var focus = FOCUS.indexOf(s.base) >= 0;
-  if (ev.type === 'set') { s.base = ev.code; s.override = null; s.overrideSource = null; }
-  else if (ev.type === 'wake') { if (s.base === 0) { s.base = 7; s.override = null; s.overrideSource = null; } } // no-op unless asleep: phone unlocks fire this all day
+  function clear() { s.override = null; s.overrideSource = null; }
+  if (ev.type === 'set') { s.base = ev.code; s.baseT = ev.t; clear(); }
+  else if (ev.type === 'wake') { if (s.base === 0) { s.base = 7; s.baseT = ev.t; clear(); } } // no-op unless asleep: phone unlocks fire this all day
   else if (ev.type === 'app') {
     if (ev.state === 'open') {
       s.phoneApp = ev.app;
-      if (focus && _in(MESSAGING_APPS, ev.app)) { s.override = 6; s.overrideSource = 'app'; }
-      else if (focus && _in(DISTRACT_APPS, ev.app)) { s.override = 9; s.overrideSource = 'app'; }
-    } else if (ev.state === 'close') {
+      var msg = _in(MESSAGING_APPS, ev.app);
+      if (msg || _in(DISTRACT_APPS, ev.app)) {
+        if (focus) { s.override = msg ? 6 : 9; s.overrideSource = 'app'; }
+      } else if (s.overrideSource === 'app') clear(); // the foreground app changed
+    } else if (ev.state === 'close' && _norm(ev.app) === _norm(s.phoneApp)) { // a late close of an earlier app is ignored
       s.phoneApp = null;
-      if (s.overrideSource === 'app' || s.overrideSource === 'camera') { s.override = null; s.overrideSource = null; }
+      if (s.overrideSource === 'app' || s.overrideSource === 'camera') clear();
     }
   } else if (ev.type === 'camera') {
     // ponytail: person-absent is ignored (only phone-in-frame counts); add if away-from-desk should matter.
     if (ev.phone && focus && s.override == null) {
       s.override = _in(MESSAGING_APPS, s.phoneApp) ? 6 : 9; s.overrideSource = 'camera';
-    } else if (!ev.phone && s.overrideSource === 'camera') { s.override = null; s.overrideSource = null; }
+    } else if (!ev.phone && s.overrideSource === 'camera') clear();
   }
   return s;
 }
 
-// "12.5", 12.5, "S$12.50" or a whole bank notification ("You paid SGD 1,234.50 to GRAB on 02 Dec") -> number, else NaN.
-function parseAmount(v) {
-  var s = String(v == null ? '' : v);
-  var m = s.match(/(?:S\$|SGD|\$)\s?([\d,]+(?:\.\d{1,2})?)/i) || s.match(/^\s*([\d,]+(?:\.\d+)?)\s*$/);
-  return m ? Number(m[1].replace(/,/g, '')) : NaN;
+// 12.5, "S$12.50", "USD20" or a whole bank notification -> {amount, currency}, else null. SGD wins over foreign amounts.
+function parseMoney(v) {
+  var s = String(v == null ? '' : v).trim(), num = '\\s?(\\d[\\d,]*(?:\\.\\d+)?)', m;
+  var n = function (x) { return Number(x.replace(/,/g, '')); };
+  if (/^\d[\d,]*(\.\d+)?$/.test(s)) return { amount: n(s), currency: 'SGD' };
+  m = s.match(new RegExp('(?<![A-Za-z])(?:S\\$|SGD|\\$)' + num, 'i'));
+  if (m) return { amount: n(m[1]), currency: 'SGD' };
+  m = s.match(new RegExp('(?<![A-Za-z])(US\\$|A\\$|HK\\$|NT\\$|\u20AC|\u00A3|' + FOREIGN + ')' + num, 'i'));
+  if (!m) return null;
+  var c = m[1].toUpperCase();
+  return { amount: n(m[2]), currency: SIGNS[c] || c };
 }
 
-// DBS alert email body -> {amount, merchant} for spending, else null (money in, or no amount).
+// DBS alert email body -> {amount, currency, merchant} for spending, else null (money in, or no amount).
 function parseDbsAlert(body) {
   body = String(body || '');
-  if (/received\s+(SGD|S\$)|credited to|incoming (paynow|transfer|fund)|refund/i.test(body)) return null;
-  var amount = parseAmount(body);
-  if (isNaN(amount) || amount <= 0) return null;
+  if (new RegExp('received\\s+(SGD|S\\$|US\\$|' + FOREIGN + ')|credited to|incoming (paynow|transfer|fund)|refund', 'i').test(body)) return null;
+  var line = body.match(/Amount:[ \t]*(\S.*)/i);
+  var p = parseMoney(line ? line[1] : body);
+  if (!p || !(p.amount > 0)) return null;
   var m = body.match(/To:[ \t]*(.*)/);
-  return { amount: amount, merchant: m ? m[1].trim().slice(0, 80) : '' };
+  p.merchant = m ? m[1].trim().slice(0, 80) : '';
+  return p;
+}
+
+function _categorize(m) {
+  for (var i = 0; i < EXPENSE_KEYWORDS.length; i++)
+    if (new RegExp('(^|[^a-z0-9])(' + EXPENSE_KEYWORDS[i][0].join('|') + ')', 'i').test(m)) return EXPENSE_KEYWORDS[i][1];
+  return 'MISCALLENEOUS';
+}
+
+// The same payment seen twice (phone notification + DBS email). rows: ledger rows; each can absorb one duplicate.
+function findDuplicate(rows, e) {
+  var taken = {};
+  rows.forEach(function (r) { if (r.dupOf) taken[r.dupOf] = true; });
+  return rows.filter(function (r) {
+    return r.status === 'ok' && !taken[r.id] && r.id !== e.id &&
+      ((r.source === 'dbs' && e.source === 'notification') || (r.source === 'notification' && e.source === 'dbs')) &&
+      Math.abs(r.amount - e.amount) < 0.005 && Math.abs(r.t - e.t) <= 600000;
+  })[0] || null;
 }
 
 // events: sorted [{t, code}]. Returns 24 codes (or null) for the day starting dayStartMs.
@@ -80,13 +126,49 @@ function hourCodes(events, dayStartMs, nowMs) {
   return out;
 }
 
+function planCode(label) {
+  for (var i = 0; i < PLAN_WORDS.length; i++)
+    if (new RegExp('\\b(' + PLAN_WORDS[i][1] + ')\\b', 'i').test(label || '')) return PLAN_WORDS[i][0];
+  return null;
+}
+
+// "06:30" / "6:30 PM" -> half-hour slot 0..47, else -1
+function _slot(t) {
+  var m = String(t).trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?$/i);
+  if (!m) return -1;
+  var h = m[3] ? Number(m[1]) % 12 + (m[3].toLowerCase() === 'pm' ? 12 : 0) : Number(m[1]);
+  return h < 24 ? h * 2 + (Number(m[2]) >= 30 ? 1 : 0) : -1;
+}
+
+// times + labels of one timetable column -> 48 half-hour codes; times outside the listed rows are sleep
+function planDay(times, labels) {
+  var out = [];
+  for (var i = 0; i < 48; i++) out.push(0);
+  times.forEach(function (t, i) { if (_slot(t) >= 0) out[_slot(t)] = planCode(labels[i]); });
+  return out;
+}
+
+function daySummary(hours, plan) {
+  var filled = 0, waking = 0, good = 0, hit = 0;
+  hours.forEach(function (c, h) {
+    if (c == null) return;
+    if (c !== 0) { waking++; if (c >= 1 && c <= 4) good++; }
+    if (!plan || (plan[2 * h] == null && plan[2 * h + 1] == null)) return;
+    filled++;
+    if (c === plan[2 * h] || c === plan[2 * h + 1]) hit++;
+  });
+  return { efficiency: waking ? good / waking : null, match: filled ? hit / filled : null };
+}
+
 // ---------- Apps Script glue ----------
 function _props() { return PropertiesService.getScriptProperties(); }
 function _load() {
   var raw = _props().getProperty('STATE');
   return raw ? JSON.parse(raw) : { base: 0, override: null, overrideSource: null, phoneApp: null };
 }
+function _save(s) { _props().setProperty('STATE', JSON.stringify(s)); }
 function _ss() { return SpreadsheetApp.getActiveSpreadsheet(); }
+function _tz() { return _ss().getSpreadsheetTimeZone(); }
 function _sheet(name) {
   var sh = _ss().getSheetByName(name);
   if (!sh) throw new Error('No tab named "' + name + '". Tabs found: ' +
@@ -96,56 +178,98 @@ function _sheet(name) {
 }
 function _str(v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; }
 function _out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
-function _view(s) { var e = _eff(s); return { ok: true, base: s.base, override: s.override, effective: e, label: LEGEND[e] }; }
+function _view(s) { var e = _eff(s); return { ok: true, base: s.base, override: s.override, effective: e, label: LEGEND[e], legend: LEGEND }; }
 function _authed(t) { var k = _props().getProperty('TOKEN'); return !!k && t === k; }
+function _retry(x) { console.error(x); return { ok: false, error: String((x && x.message) || x), retry: true }; }
 
 function doGet(e) {
   var p = (e && e.parameter) || {};
-  if (!_authed(p.token)) return _out({ ok: false, error: 'unauthorized' });
-  var v = _view(_load()); v.legend = LEGEND; return _out(v);
+  try {
+    if (!_authed(p.token)) return _out({ ok: false, error: 'unauthorized' });
+    var v = _view(_load());
+    if (p.today === '1') v.today = _today();
+    return _out(v);
+  } catch (x) { return _out(_retry(x)); }
 }
 
 function doPost(e) {
-  var d;
+  var d, lock, locked = false;
   try { d = JSON.parse(e.postData.contents); } catch (x) { return _out({ ok: false, error: 'bad json' }); }
-  if (!d || !_authed(d.token)) return _out({ ok: false, error: 'unauthorized' });
-  var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
   try {
-    var s = _load(), note = '', ev;
-    if (d.type === 'set') {
-      if (!(typeof d.code === 'number' && d.code % 1 === 0 && d.code >= 0 && d.code <= 9)) return _out({ ok: false, error: 'bad code' });
-      ev = { type: 'set', code: d.code };
-    } else if (d.type === 'wake') ev = { type: 'wake' };
-    else if (d.type === 'app') {
-      var app = _str(d.app, 40);
-      if (!app || (d.state !== 'open' && d.state !== 'close')) return _out({ ok: false, error: 'bad app' });
-      ev = { type: 'app', app: app, state: d.state }; note = app + ' ' + d.state;
-    } else if (d.type === 'camera') ev = { type: 'camera', phone: d.phone === true };
-    else if (d.type === 'expense') {
-      var amt = parseAmount(d.amount != null ? d.amount : d.text); // `text` = forwarded bank notification
-      if (!isFinite(amt) || amt <= 0 || amt > 1e6) return _out({ ok: false, error: 'bad amount' });
-      var merchant = _str(d.merchant || d.text, 80), cat = _str(d.category, 20).toUpperCase();
-      if (cat && CATEGORIES.indexOf(cat) < 0) return _out({ ok: false, error: 'bad category' });
-      cat = cat || _categorize(merchant);
-      _addExpense(amt, cat, merchant);
-      _log(s, 'expense', amt + ' ' + cat + ' ' + merchant);
-      return _out(_view(s));
-    } else return _out({ ok: false, error: 'bad type' });
-    var n = applyEvent(s, ev);
-    _props().setProperty('STATE', JSON.stringify(n));
-    if (_eff(n) !== _eff(s) || ev.type === 'set' || ev.type === 'wake') _log(n, ev.type, note);
-    _writeRecent();
-    return _out(_view(n));
-  } finally { lock.releaseLock(); }
+    if (!d || !_authed(d.token)) return _out({ ok: false, error: 'unauthorized' });
+    lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    locked = true;
+    var res = _handle(d);
+    SpreadsheetApp.flush(); // so a failed write is reported here, and the next request sees this one
+    return _out(res);
+  } catch (x) {
+    return _out(_retry(x));
+  } finally { if (locked) lock.releaseLock(); }
 }
 
-function _categorize(m) {
-  m = m.toLowerCase();
-  for (var i = 0; i < EXPENSE_KEYWORDS.length; i++)
-    for (var j = 0; j < EXPENSE_KEYWORDS[i][0].length; j++)
-      if (m.indexOf(EXPENSE_KEYWORDS[i][0][j]) >= 0) return EXPENSE_KEYWORDS[i][1];
-  return 'MISCALLENEOUS';
+function _handle(d) {
+  var now = Date.now(), bad = function (m) { return { ok: false, error: m }; };
+  if (d.type === 'expense') {
+    var money = parseMoney(d.amount != null ? d.amount : d.text); // `text` = forwarded bank notification
+    if (!money || !(money.amount > 0) || money.amount > (money.currency === 'SGD' ? 1e6 : 1e10)) return bad('bad amount');
+    var merchant = _str(d.merchant || d.text, 80), cat = _str(d.category, 20).toUpperCase();
+    if (cat && CATEGORIES.indexOf(cat) < 0) return bad('bad category');
+    var rec = _record({ id: _str(d.id, 64) || Utilities.getUuid(), t: eventTime(d.t, now, 31 * 86400000), money: money,
+      category: cat || _categorize(merchant), merchant: merchant, source: d.text ? 'notification' : 'web' });
+    var v = _view(_load());
+    v.expense = { id: rec.id, amount: rec.amount, category: rec.category, status: rec.status };
+    return v;
+  }
+  if (d.type === 'undo' || d.type === 'restore') {
+    var id = _str(d.id, 64), row = _ledgerRows(500).filter(function (r) { return r.id === id; })[0];
+    if (!row) return bad('not found');
+    if (d.type === 'undo' && row.status === 'ok') _bump(row, -1, 'undone');
+    if (d.type === 'restore' && (row.status === 'undone' || row.status === 'duplicate')) _bump(row, 1, 'ok');
+    return _view(_load());
+  }
+  if (d.type === 'timetable') {
+    var name = _str(d.name, 100);
+    if (name && _timetables().indexOf(name) < 0) return bad('no such timetable');
+    _props().setProperty('TIMETABLE', name);
+    return _view(_load());
+  }
+
+  var s = _load(), note = '', ev;
+  if (d.type === 'set') {
+    if (!(typeof d.code === 'number' && d.code % 1 === 0 && d.code >= 0 && d.code <= 9)) return bad('bad code');
+    ev = { type: 'set', code: d.code, t: eventTime(d.t, now) };
+  } else if (d.type === 'wake') {
+    if (isQuiet(Number(Utilities.formatDate(new Date(now), _tz(), 'H')))) return _view(s);
+    ev = { type: 'wake', t: now };
+  } else if (d.type === 'app') {
+    var app = _str(d.app, 40);
+    if (!app || (d.state !== 'open' && d.state !== 'close')) return bad('bad app');
+    ev = { type: 'app', app: app, state: d.state }; note = app + ' ' + d.state;
+  } else if (d.type === 'camera') ev = { type: 'camera', phone: d.phone === true };
+  else return bad('bad type');
+
+  var n = applyEvent(s, ev);
+  // LOG is written before STATE everywhere: if a write fails, the retry still sees a change and redoes both.
+  if (ev.type === 'set' && ev.t < now - 60000) { // replayed offline tap
+    if (ev.t === s.baseT && s.base === ev.code) { _writeRecent(ev.t); return _view(s); } // already applied; finish the grid
+    if (ev.t < (s.baseT || 0)) { // something newer was chosen since: history only
+      _log({ base: ev.code, override: null }, 'set', 'offline', new Date(ev.t));
+      _writeRecent(ev.t);
+      return _view(s);
+    }
+    _log(n, 'set', 'offline', new Date(ev.t));
+    _log(n, 'set', 'offline'); // again at now, so override rows logged in between don't win afterwards
+    _save(n);
+    _writeRecent(ev.t);
+    return _view(n);
+  }
+  var changed = _eff(n) !== _eff(s);
+  if (!changed && ['base', 'override', 'overrideSource', 'phoneApp'].every(function (k) { return n[k] == s[k]; })) return _view(s);
+  if (changed) _log(n, ev.type, note);
+  _save(n);
+  if (changed) _writeRecent();
+  return _view(n);
 }
 
 function _logSheet() {
@@ -154,27 +278,101 @@ function _logSheet() {
   if (sh.getLastRow() === 0) sh.appendRow(['time', 'effective', 'base', 'override', 'type', 'note']); // writeDay skips row 1
   return sh;
 }
-function _log(s, type, note) {
-  _logSheet().appendRow([new Date(), _eff(s), s.base, s.override == null ? '' : s.override, type, note]);
+function _log(s, type, note, date) {
+  _logSheet().appendRow([date || new Date(), _eff(s), s.base, s.override == null ? '' : s.override, type, _safe(note)]);
+}
+
+// Sorted events reaching back to `from`, reading only the end of LOG.
+function _events(from) {
+  var sh = _logSheet(), last = sh.getLastRow();
+  for (var n = 1500; ; n *= 2) {
+    var start = Math.max(2, last - n + 1);
+    var ev = (last < 2 ? [] : sh.getRange(start, 1, last - start + 1, 2).getValues())
+      .filter(function (r) { return r[0] instanceof Date; })
+      .map(function (r) { return { t: r[0].getTime(), code: Number(r[1]) }; })
+      .sort(function (a, b) { return a.t - b.t; });
+    if (start === 2 || (ev.length && ev[0].t <= from)) return ev;
+  }
 }
 
 function _dayRow(sheet, date) {
-  var tz = _ss().getSpreadsheetTimeZone(), want = Utilities.formatDate(date, tz, 'yyyy-MM-dd');
+  var tz = _tz(), want = Utilities.formatDate(date, tz, 'yyyy-MM-dd');
   var col = sheet.getRange(2, 1, 366, 1).getValues();
   for (var i = 0; i < col.length; i++)
     if (col[i][0] instanceof Date && Utilities.formatDate(col[i][0], tz, 'yyyy-MM-dd') === want) return i + 2;
   return 0;
 }
 
-function _addExpense(amt, cat, merchant, date) {
-  var sh = _sheet(EXP_SHEET), row = _dayRow(sh, date || new Date());
-  if (!row) throw new Error('date not found in expense sheet');
-  var c = sh.getRange(row, EXPENSE_COL[cat]);
-  c.setValue((Number(c.getValue()) || 0) + amt);
-  if (merchant) {
-    var n = sh.getRange(row, 9), old = String(n.getValue() || '');
-    n.setValue(old ? old + '; ' + merchant : merchant);
+// ---------- expenses ----------
+function _ledger() {
+  var sh = _ss().getSheetByName(LEDGER_SHEET);
+  if (!sh) sh = _ss().insertSheet(LEDGER_SHEET);
+  if (sh.getLastRow() === 0) sh.appendRow(['id', 'time', 'amount', 'category', 'merchant', 'source', 'status', 'original', 'dupOf']);
+  return sh;
+}
+
+// ponytail: ids and duplicates are only looked up in the last n (500) rows; older ones can't be undone or deduped.
+function _ledgerRows(n) {
+  var sh = _ss().getSheetByName(LEDGER_SHEET), last = sh ? sh.getLastRow() : 0;
+  if (last < 2) return [];
+  var start = Math.max(2, last - n + 1);
+  return sh.getRange(start, 1, last - start + 1, 9).getValues().map(function (v, i) {
+    return { row: start + i, id: String(v[0]), t: v[1] instanceof Date ? v[1].getTime() : 0, amount: Number(v[2]) || 0,
+      category: v[3], merchant: String(v[4]), source: v[5], status: v[6], original: String(v[7]), dupOf: String(v[8]) };
+  });
+}
+
+function _toSgd(amount, currency) {
+  if (currency === 'SGD') return _round(amount);
+  var key = 'FX_' + currency, cache = CacheService.getScriptCache(), rate = Number(cache.get(key));
+  if (!(rate > 0)) {
+    var cell = _ledger().getRange('L1'); // scratch cell
+    try {
+      cell.setFormula('=GOOGLEFINANCE("CURRENCY:' + currency + 'SGD")');
+      for (var i = 0; i < 5 && !(rate > 0); i++) {
+        if (i) Utilities.sleep(1000);
+        SpreadsheetApp.flush();
+        var v = cell.getValue();
+        if (typeof v === 'number') rate = v;
+      }
+    } finally { cell.clearContent(); }
+    if (rate > 0) { cache.put(key, String(rate), 21600); _props().setProperty(key, String(rate)); }
+    else rate = Number(_props().getProperty(key)); // last known rate
+    if (!(rate > 0)) throw new Error('no exchange rate for ' + currency);
   }
+  return _round(amount * rate);
+}
+
+// Adds (sign 1) or removes (-1) a ledger row from its day's totals and sets the row's status.
+function _bump(x, sign, status) {
+  var sh = _sheet(EXP_SHEET), row = _dayRow(sh, new Date(x.t));
+  if (!row) throw new Error('date not found in expense sheet; run setupYear()');
+  var cell = sh.getRange(row, EXPENSE_COL[x.category]), note = sh.getRange(row, 9);
+  var total = _round((Number(cell.getValue()) || 0) + sign * x.amount);
+  var parts = String(note.getValue() || '').split('; ').filter(String);
+  var i = parts.lastIndexOf(x.merchant);
+  if (sign > 0) parts.push(x.merchant); else if (i >= 0) parts.splice(i, 1);
+  var flag = _ledger().getRange(x.row, 7);
+  // ponytail: two tabs can't be written atomically; a crash exactly between these two writes would count twice on retry.
+  cell.setValue(total);
+  flag.setValue(status);
+  if (x.merchant) note.setValue(_safe(parts.join('; ')));
+}
+
+// Logs one expense exactly once per id. The row stays `failed` until the totals are updated, so a retry finishes it.
+function _record(e) {
+  var rows = _ledgerRows(500), old = rows.filter(function (r) { return r.id === e.id; })[0];
+  if (old && old.status !== 'failed') return old;
+  var x = { id: e.id, t: e.t, amount: _toSgd(e.money.amount, e.money.currency), category: e.category,
+    merchant: e.merchant.replace(/;/g, ',').trim(), source: e.source };
+  var dup = findDuplicate(rows, x), sh = _ledger();
+  var values = [_safe(x.id), new Date(x.t), x.amount, x.category, _safe(x.merchant), x.source, dup ? 'duplicate' : 'failed',
+    e.money.currency === 'SGD' ? '' : e.money.currency + ' ' + e.money.amount, dup ? _safe(dup.id) : ''];
+  if (old) sh.getRange(old.row, 1, 1, 9).setValues([values]); else sh.appendRow(values);
+  x.row = old ? old.row : sh.getLastRow();
+  if (!dup) _bump(x, 1, 'ok');
+  x.status = dup ? 'duplicate' : 'ok';
+  return x;
 }
 
 function importDbsEmails() {
@@ -184,63 +382,162 @@ function importDbsEmails() {
     var query = 'from:(' + DBS_SENDERS.join(' OR ') + ') -label:' + DBS_LABEL + ' newer_than:7d';
     var label = GmailApp.getUserLabelByName(DBS_LABEL) || GmailApp.createLabel(DBS_LABEL);
     // alerts share a subject so Gmail threads them: a new alert re-surfaces an already-labelled thread, hence the DBS_LAST watermark
-    var last = Number(_props().getProperty('DBS_LAST')) || 0, max = last;
-    GmailApp.search(query, 0, 50).forEach(function (thread) {
+    var last = Number(_props().getProperty('DBS_LAST')) || 0, todo = [], failedThreads = [], mark = last, firstFail = Infinity;
+    var threads = GmailApp.search(query, 0, 50);
+    threads.forEach(function (thread) {
       thread.getMessages().forEach(function (msg) {
         var t = msg.getDate().getTime();
-        if (t <= last) return;
-        if (t > max) max = t;
-        var p = parseDbsAlert(msg.getPlainBody());
-        if (!p) { console.log('unparsed: ' + msg.getSubject()); return; }
-        try { _addExpense(p.amount, _categorize(p.merchant), p.merchant || 'DBS', msg.getDate()); }
-        catch (x) { console.error('import failed: ' + msg.getSubject() + ': ' + x); }
+        if (t > last) todo.push({ t: t, msg: msg, thread: thread });
       });
-      thread.addLabel(label); // also when unparseable/failed, so it isn't retried forever
     });
-    if (max > last) _props().setProperty('DBS_LAST', String(max));
+    todo.sort(function (a, b) { return a.t - b.t; }).forEach(function (m) {
+      try {
+        var p = parseDbsAlert(m.msg.getPlainBody());
+        if (!p) console.log('unparsed: ' + m.msg.getSubject());
+        else {
+          _record({ id: 'gmail:' + m.msg.getId(), t: m.t, money: p, category: _categorize(p.merchant), merchant: p.merchant || 'DBS', source: 'dbs' });
+          SpreadsheetApp.flush();
+        }
+        mark = m.t;
+      } catch (x) {
+        console.error('import failed: ' + m.msg.getSubject() + ': ' + x);
+        firstFail = Math.min(firstFail, m.t);
+        failedThreads.push(m.thread);
+      }
+    });
+    threads.forEach(function (thread) { if (failedThreads.indexOf(thread) < 0) thread.addLabel(label); });
+    mark = Math.min(mark, firstFail - 1); // failed ones are retried until they leave the 7-day search
+    if (mark > last) _props().setProperty('DBS_LAST', String(mark));
   } finally { lock.releaseLock(); }
 }
 
-function writeDay(date) {
-  var tz = _ss().getSpreadsheetTimeZone();
-  var start = Utilities.parseDate(Utilities.formatDate(date, tz, 'yyyy-MM-dd'), tz, 'yyyy-MM-dd').getTime();
+// ---------- time grid ----------
+function _manual(note) { return String(note || '').split('\n').indexOf('manual') >= 0; }
+
+// Simple trigger: a value typed into an hour cell wins over the tracker until it is cleared.
+function onEdit(e) {
+  var r = e && e.range;
+  if (!r || r.getSheet().getName() !== TIME_SHEET) return;
+  var top = Math.max(r.getRow(), 2), left = Math.max(r.getColumn(), 2);
+  var height = r.getLastRow() - top + 1, width = Math.min(r.getLastColumn(), 25) - left + 1;
+  if (height < 1 || width < 1) return;
+  var g = r.getSheet().getRange(top, left, height, width), values = g.getValues();
+  g.setNotes(g.getNotes().map(function (row, i) {
+    return row.map(function (note, j) {
+      var lines = note ? note.split('\n').filter(function (l) { return l !== 'manual'; }) : [];
+      if (values[i][j] !== '') lines.push('manual');
+      return lines.join('\n');
+    });
+  }));
+}
+
+function _dayStart(date) {
+  var tz = _tz();
+  return Utilities.parseDate(Utilities.formatDate(date, tz, 'yyyy-MM-dd'), tz, 'yyyy-MM-dd').getTime();
+}
+
+function writeDay(date, events) {
+  var start = _dayStart(date);
   var sh = _sheet(TIME_SHEET), row = _dayRow(sh, date);
   if (!row) return;
-  // ponytail: reads whole log each time; fine for a year of events, trim if it gets slow.
-  var rows = _logSheet().getDataRange().getValues().slice(1);
-  var events = rows.filter(function (r) { return r[0] instanceof Date; })
-    .map(function (r) { return { t: r[0].getTime(), code: Number(r[1]) }; })
-    .sort(function (a, b) { return a.t - b.t; });
-  var codes = hourCodes(events, start, Date.now());
-  codes.forEach(function (c, h) { if (c != null) sh.getRange(row, 2 + h).setValue(c); });
+  var codes = hourCodes(events || _events(start), start, Date.now());
+  var range = sh.getRange(row, 2, 1, 24), values = range.getValues()[0], notes = range.getNotes()[0], changed = false;
+  codes.forEach(function (c, h) {
+    if (c != null && values[h] !== c && !_manual(notes[h])) { values[h] = c; changed = true; }
+  });
+  if (changed) range.setValues([values]);
 }
-function _writeRecent() { var now = new Date(); writeDay(now); writeDay(new Date(now.getTime() - 86400000)); }
+// today and yesterday, plus the day of `since` (a replayed tap can be up to 48h old)
+function _writeRecent(since) {
+  var now = Date.now(), days = [new Date(now), new Date(now - 86400000)];
+  if (since && since < _dayStart(days[1])) days.push(new Date(since));
+  var events = _events(_dayStart(days[days.length - 1]));
+  days.forEach(function (d) { writeDay(d, events); });
+}
 function tick() { _writeRecent(); }
 
+// ---------- timetable and today ----------
+function _timetables() {
+  return _ss().getSheets().filter(function (sh) { return String(sh.getRange('B1').getDisplayValue()).trim().toUpperCase() === 'MONDAY'; })
+    .map(function (sh) { return sh.getName(); });
+}
+
+// 48 half-hour codes for weekday `dow` (0 = Monday) of a timetable tab
+function _plan(name, dow) {
+  var sh = _sheet(name), range = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), 8), cells = range.getDisplayValues();
+  range.getMergedRanges().forEach(function (m) {
+    var top = m.getRow() - 1, left = m.getColumn() - 1;
+    for (var r = top; r < Math.min(m.getLastRow(), cells.length); r++)
+      for (var c = left; c < Math.min(m.getLastColumn(), 8); c++) cells[r][c] = cells[top][left];
+  });
+  var times = [], labels = [];
+  for (var i = 1; i < cells.length && _slot(cells[i][0]) >= 0; i++) { times.push(cells[i][0]); labels.push(cells[i][1 + dow]); }
+  return times.length ? planDay(times, labels) : null;
+}
+
+function _today() {
+  var now = new Date(), time = _sheet(TIME_SHEET), exp = _sheet(EXP_SHEET);
+  var tRow = _dayRow(time, now), xRow = _dayRow(exp, now);
+  var hours = (tRow ? time.getRange(tRow, 2, 1, 24).getValues()[0] : new Array(24).fill('')).map(function (v) {
+    return v === '' || !LEGEND[Number(v)] ? null : Number(v);
+  });
+  var names = _timetables(), name = _props().getProperty('TIMETABLE') || '';
+  if (names.indexOf(name) < 0) name = '';
+  var dow = (new Date(Utilities.formatDate(now, _tz(), 'yyyy-MM-dd') + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  var plan = name ? _plan(name, dow) : null, sum = daySummary(hours, plan);
+  var spent = xRow ? exp.getRange(xRow, 2, 1, 6).getValues()[0].reduce(function (a, v) { return a + (Number(v) || 0); }, 0) : 0;
+  return { hours: hours, efficiency: sum.efficiency, match: sum.match, spent: _round(spent), plan: plan, timetables: names, timetable: name,
+    expenses: _ledgerRows(5).reverse().map(function (r) {
+      return { id: r.id, time: r.t, amount: r.amount, category: r.category, merchant: r.merchant, status: r.status, original: r.original };
+    }) };
+}
+
+// ---------- setup ----------
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (['tick', 'importDbsEmails'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('tick').timeBased().everyHours(1).create();
   ScriptApp.newTrigger('importDbsEmails').timeBased().everyMinutes(15).create();
 }
 
-// Trial run before 2027: fills 2026 dates so today's row exists. Run setupYear() on 1 Jan to reset for 2027.
-function setupTrial2026() { setupYear(2026); }
-
-function setupYear(year) {
-  year = year || 2027;
-  var n = ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0) ? 366 : 365;
-  var dates = [];
-  for (var i = 0; i < n; i++) dates.push([new Date(year, 0, 1 + i)]);
-  [TIME_SHEET, EXP_SHEET].forEach(function (name) {
-    var sh = _sheet(name), last = sh.getMaxRows();
-    if (last > n + 1) sh.getRange(n + 2, 1, last - n - 1, 1).clearContent();
-    sh.getRange(2, 1, n, 1).setValues(dates);
+// Copies both tracker tabs (if they hold anything) before setupYear clears them. Never overwrites an earlier copy.
+function _archive(year) {
+  var t = _sheet(TIME_SHEET), x = _sheet(EXP_SHEET), ss = _ss();
+  var used = function (sh, col, width) {
+    return sh.getRange(2, col, sh.getMaxRows() - 1, width).getValues().some(function (r) { return r.some(function (v) { return v !== ''; }); });
+  };
+  if (!used(t, 2, 25) && !used(x, 2, 6) && !used(x, 9, 1)) return;
+  [t, x].forEach(function (sh) {
+    var first = sh.getRange(2, 1).getValue();
+    var base = sh.getName() + ' ' + (first instanceof Date ? Utilities.formatDate(first, _tz(), 'yyyy') : year - 1), name = base;
+    for (var i = 2; ss.getSheetByName(name); i++) name = base + ' (' + i + ')';
+    sh.copyTo(ss).setName(name);
   });
-  var t = _sheet(TIME_SHEET), x = _sheet(EXP_SHEET);
-  t.getRange(2, 2, t.getMaxRows() - 1, 25).clearContent(); // B:Z
-  x.getRange(2, 2, x.getMaxRows() - 1, 6).clearContent();  // B:G
-  x.getRange(2, 9, x.getMaxRows() - 1, 1).clearContent();  // I
-  t.getRange('AA2:AB11').setValues(LEGEND.map(function (l, i) { return [i, l]; }));
 }
 
-if (typeof module !== 'undefined') module.exports = { applyEvent: applyEvent, hourCodes: hourCodes, parseAmount: parseAmount, parseDbsAlert: parseDbsAlert, LEGEND: LEGEND };
+function setupYear(year) {
+  year = year || new Date().getFullYear();
+  try { importDbsEmails(); } catch (e) { console.error('import before reset failed: ' + e); } // late December alerts
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    _archive(year);
+    SpreadsheetApp.flush();
+    var n = ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0) ? 366 : 365;
+    var dates = [];
+    for (var i = 0; i < n; i++) dates.push([new Date(year, 0, 1 + i)]);
+    [TIME_SHEET, EXP_SHEET].forEach(function (name) {
+      var sh = _sheet(name), last = sh.getMaxRows();
+      if (last > n + 1) sh.getRange(n + 2, 1, last - n - 1, 1).clearContent();
+      sh.getRange(2, 1, n, 1).setValues(dates);
+    });
+    var t = _sheet(TIME_SHEET), x = _sheet(EXP_SHEET);
+    t.getRange(2, 2, t.getMaxRows() - 1, 25).clearContent(); // B:Z
+    t.getRange(2, 2, t.getMaxRows() - 1, 24).clearNote();    // B:Y, drops `manual` marks
+    x.getRange(2, 2, x.getMaxRows() - 1, 6).clearContent();  // B:G
+    x.getRange(2, 9, x.getMaxRows() - 1, 1).clearContent();  // I
+    t.getRange('AA2:AB11').setValues(LEGEND.map(function (l, i) { return [i, l]; }));
+  } finally { lock.releaseLock(); }
+}
+
+if (typeof module !== 'undefined') module.exports = { applyEvent: applyEvent, hourCodes: hourCodes, parseMoney: parseMoney, parseDbsAlert: parseDbsAlert,
+  categorize: _categorize, isQuiet: isQuiet, eventTime: eventTime, findDuplicate: findDuplicate, planCode: planCode, planDay: planDay, daySummary: daySummary, LEGEND: LEGEND };

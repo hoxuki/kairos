@@ -15,7 +15,7 @@
   button { cursor:pointer; }
   button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid var(--acc); }
   #wake { background:#f5b800; color:#111; font-size:1.8rem; font-weight:700; min-height:110px; margin-bottom:16px; border:0; }
-  #grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
+  #grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
   #grid button { text-align:left; display:flex; gap:10px; align-items:center; }
   #grid b { font-size:1.4rem; width:1.5ch; }
   #grid button.on { border-color:var(--acc); background:#1f2c44; }
@@ -26,6 +26,17 @@
   label.row { display:flex; gap:10px; align-items:center; }
   label.row input { width:auto; min-height:0; }
   a { color:var(--acc); }
+  #status, #dropped { overflow-wrap:anywhere; }
+  #dropped { color:var(--bad); white-space:pre-line; cursor:pointer; }
+  h2 { font-size:1rem; }
+  .strip { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; height:22px; background:var(--card); border-radius:6px; overflow:hidden; margin:2px 0 8px; }
+  #planStrip { height:12px; }
+  .ticks { display:grid; grid-template-columns:repeat(4,1fr); color:var(--mute); font-size:.75rem; }
+  #recent { list-style:none; padding:0; display:grid; gap:8px; }
+  #recent li { display:flex; gap:10px; align-items:center; justify-content:space-between; }
+  #recent button { width:auto; min-height:44px; padding:8px 14px; }
+  #drift { background:#4a1518; border:2px solid var(--bad); border-radius:12px; padding:14px; margin-bottom:16px; font-weight:700; }
+  button:disabled { opacity:.5; }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -40,6 +51,8 @@
     <button type="submit">Save</button>
   </form>
 </section>
+
+<div id="drift" role="alert" hidden></div>
 
 <section id="main" hidden>
   <button id="wake" type="button">I'm awake ☀️</button>
@@ -56,39 +69,116 @@
       <option>HEALTH</option><option>SHOPPING</option><option>MISCALLENEOUS</option>
     </select>
     <input id="note" maxlength="80" placeholder="Note / merchant" aria-label="Note or merchant">
-    <button type="submit">Add expense</button>
+    <button id="add" type="submit">Add expense</button>
   </form>
+  <ul id="recent" aria-label="Recent expenses"></ul>
+</section>
+
+<section id="todaySec" hidden>
+  <h2>Today</h2>
+  <div>Actual</div>
+  <div id="actualStrip" class="strip" role="img"></div>
+  <div id="planBox" hidden><div>Plan</div><div id="planStrip" class="strip" role="img"></div></div>
+  <div class="ticks" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span></div>
+  <p id="stats"></p>
+  <label>Timetable <select id="timetable"><option value="">None</option></select></label>
 </section>
 
 <section id="camSec" hidden>
   <label class="row"><input id="cam" type="checkbox"> Focus check (camera)</label>
   <video id="vid" muted playsinline hidden></video>
   <div id="camText" style="color:var(--mute)"></div>
+  <label class="row" style="margin-top:10px"><input id="driftOn" type="checkbox"> Drift alerts</label>
 </section>
 
 <p id="status" role="status"></p>
+<p id="dropped" role="alert" title="Tap to dismiss" hidden></p>
 <p><a href="#" id="showSettings">settings</a></p>
 
 <script>
 const $ = id => document.getElementById(id);
 const store = { get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
-                set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
-let LEGEND = [], timer;
+                set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } } };
+const readJson = (k, d) => { try { return JSON.parse(store.get(k)) || d; } catch (e) { return d; } };
+// one colour per legend code, Sleep .. Wasted
+const COLORS = ['#6474b8', '#6ea8ff', '#b58cff', '#2ed3c6', '#7ddc5a', '#ffd84d', '#ff8fd0', '#c9a27a', '#9aa4b8', '#ff4d4d'];
+let view = readJson('view', null), LEGEND = (view && view.legend) || [], timers = [], stuck = '', seq = 0, todaySeq = 0, wasWasted = false;
 
 function say(msg, err) { $('status').textContent = msg; $('status').className = err ? 'err' : ''; }
+function ready() { return !!(store.get('url') && store.get('token')); }
 
-async function api(body) {
-  const url = store.get('url'), token = store.get('token');
-  const r = body
-    ? await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...body, token }) })
-    : await fetch(url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token));
-  const j = await r.json();
-  if (!j.ok) throw new Error(j.error || 'failed');
+// errors carry `drop`: the server definitely rejected the request, so resending it can't help
+async function api(body, query = '') {
+  const url = store.get('url'), token = store.get('token'), signal = AbortSignal.timeout(60000);
+  let r, j;
+  try {
+    r = body
+      ? await fetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...body, token }) })
+      : await fetch(url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token) + query, { signal });
+  } catch (e) { throw new Error('no connection'); }
+  try { j = await r.json(); } catch (e) { throw new Error('unreadable reply from server'); }
+  if (!j.ok) throw Object.assign(new Error(j.error || 'failed'), { drop: !j.retry && j.error !== 'unauthorized', retry: !!j.retry });
   return j;
 }
 
+// ---------- offline queue (set and expense only) ----------
+const queue = () => readJson('queue', []);
+const saveQueue = q => store.set('queue', JSON.stringify(q));
+const enqueue = item => saveQueue([...queue(), item]);
+function unqueue(item) {
+  const q = queue(), key = JSON.stringify(item), i = q.findIndex(x => JSON.stringify(x) === key);
+  if (i >= 0) q.splice(i, 1);
+  return saveQueue(q);
+}
+const waiting = () => queue().length + ' waiting' + (stuck ? ' (' + stuck + ')' : '');
+const nowText = () => queue().length ? 'Saved offline, ' + waiting() : view ? 'Now: ' + view.label : '';
+function dropped(item, why) {
+  const d = $('dropped');
+  d.hidden = false;
+  d.textContent += 'Not saved: ' + (item.type === 'set' ? LEGEND[item.code] || item.code : 'expense ' + (item.amount ?? '')) + ' (' + why + ')\n';
+}
+$('dropped').onclick = () => { $('dropped').hidden = true; $('dropped').textContent = ''; };
+
+let flushing = false;
+async function flush() {
+  if (flushing || !ready()) return;
+  flushing = true;
+  let sent = 0;
+  try {
+    for (let item, skip = 0; (item = queue()[skip]); ) {
+      try {
+        // the server would log a tap this old as happening now
+        if (item.type === 'set' && Date.now() - item.t > 172800000) throw Object.assign(new Error('over 48h old'), { drop: true });
+        seq++; const j = await api(item); if (!skip) stuck = ''; apply(j); sent++;
+      } catch (e) {
+        if (!e.drop) {
+          stuck = e.message;
+          if (e.retry && item.type === 'expense') { skip++; continue; } // a failing expense must not hold up the taps behind it
+          break;
+        }
+        dropped(item, e.message);
+      }
+      if (!unqueue(item)) break;
+    }
+  } finally { flushing = false; }
+  if (sent) { say(nowText()); refreshToday(); }
+}
+
+// ---------- state ----------
+// what the server said, with taps still in the queue laid on top
+function optimistic(v) {
+  const set = queue().filter(x => x.type === 'set').pop();
+  return set ? { ...v, base: set.code, override: null, effective: set.code, label: LEGEND[set.code] } : v;
+}
+function apply(j) { // every state reply from the server comes through here
+  const { today, expense, ...v } = j;
+  if (v.legend) LEGEND = v.legend; else v.legend = LEGEND;
+  view = v; store.set('view', JSON.stringify(v));
+  drift(v);
+  render(optimistic(v));
+}
+
 function render(s) {
-  if (s.legend) LEGEND = s.legend;
   $('wake').hidden = s.effective !== 0;
   const g = $('grid'); g.textContent = '';
   LEGEND.forEach((label, i) => {
@@ -97,64 +187,202 @@ function render(s) {
     b.setAttribute('aria-pressed', i === s.effective);
     const n = document.createElement('b'); n.textContent = i;
     const t = document.createElement('span'); t.textContent = label;
+    n.style.color = COLORS[i]; // doubles as the legend of the Today strips
     b.append(n, t);
     b.onclick = () => post({ type: 'set', code: i });
     g.append(b);
   });
-  say('Now: ' + s.label);
 }
 
-async function refresh() { try { render(await api()); } catch (e) { say(e.message, true); } }
+async function refresh() {
+  const at = seq;
+  try { const j = await api(); if (at === seq) { apply(j); say(nowText()); } }
+  catch (e) { say(queue().length ? 'Offline, ' + waiting() : e.message, true); }
+}
+
+async function refreshToday() {
+  const at = seq, mine = ++todaySeq;
+  try {
+    const j = await api(null, '&today=1');
+    if (mine !== todaySeq) return;
+    if (at === seq) apply(j);
+    renderToday(j.today);
+  } catch (e) { say(queue().length ? 'Offline, ' + waiting() : e.message, true); }
+}
+
+// Returns the reply, 'queued', or false. Only `set` and `expense` are ever queued.
 async function post(body) {
-  try { render({ ...(await api(body)), legend: LEGEND }); await refresh(); } catch (e) { say(e.message, true); }
+  const queueable = body.type === 'set' || body.type === 'expense';
+  if (queueable) body.t = Date.now();
+  if (body.type === 'expense') body.id = crypto.randomUUID();
+  const keep = why => {
+    if (!enqueue(body)) { say('NOT saved: ' + why + ', and this browser cannot store it', true); return false; }
+    if (view) render(optimistic(view));
+    say(nowText());
+    return 'queued';
+  };
+  if (queueable && queue().length) { const r = keep(stuck || 'waiting to sync'); flush(); return r; } // keeps the order
+  seq++;
+  try {
+    const j = await api(body);
+    apply(j); say(nowText());
+    return j;
+  } catch (e) {
+    if (queueable && !e.drop && e.message !== 'unauthorized') { stuck = e.message; return keep(e.message); }
+    say(e.message, true);
+    return false;
+  }
 }
 
-function show() {
-  const ok = store.get('url') && store.get('token');
-  $('settings').hidden = ok && !show.force; $('main').hidden = $('expenseSec').hidden = $('camSec').hidden = !ok;
-  clearInterval(timer);
-  if (ok) { refresh(); timer = setInterval(refresh, 60000); }
+// ---------- today ----------
+const pct = x => x == null ? '-' : Math.round(x * 100) + '%';
+function strip(el, codes, name) {
+  el.textContent = '';
+  const step = 1440 / codes.length, runs = [];
+  const hm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  codes.forEach((c, i) => {
+    const what = c == null ? 'nothing' : LEGEND[c], cell = document.createElement('span');
+    if (c != null) cell.style.background = COLORS[c];
+    cell.title = hm(i * step) + ' ' + what;
+    el.append(cell);
+    const last = runs[runs.length - 1];
+    if (last && last.what === what) last.end = (i + 1) * step; else runs.push({ what, start: i * step, end: (i + 1) * step });
+  });
+  el.setAttribute('aria-label', name + ': ' + runs.map(r => hm(r.start) + ' to ' + hm(r.end) + ' ' + r.what).join(', '));
 }
+
+function renderToday(t) {
+  if (!t) return;
+  strip($('actualStrip'), t.hours, 'Actual today');
+  $('planBox').hidden = !t.plan;
+  if (t.plan) strip($('planStrip'), t.plan, 'Planned today');
+  $('stats').textContent = 'Efficiency ' + pct(t.efficiency) + (t.plan ? ' | Plan match ' + pct(t.match) : '') + ' | S$' + t.spent.toFixed(2) + ' spent today';
+  const sel = $('timetable'), names = JSON.stringify(t.timetables);
+  if (sel.dataset.names !== names) {
+    sel.dataset.names = names;
+    sel.textContent = '';
+    sel.append(new Option('None', ''), ...t.timetables.map(n => new Option(n, n)));
+  }
+  sel.value = t.timetable;
+  const list = $('recent'); list.textContent = '';
+  t.expenses.forEach(x => {
+    const li = document.createElement('li'), text = document.createElement('span');
+    const what = 'S$' + x.amount.toFixed(2) + (x.original ? ' (' + x.original + ')' : '') + ' ' + x.category + (x.merchant ? ', ' + x.merchant : '');
+    text.textContent = what + ' - ' + x.status;
+    li.append(text);
+    const type = x.status === 'ok' ? 'undo' : x.status === 'undone' || x.status === 'duplicate' ? 'restore' : '';
+    if (type) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = type === 'undo' ? 'Undo' : 'Restore';
+      b.setAttribute('aria-label', b.textContent + ' ' + what);
+      b.onclick = async () => { b.disabled = true; if (await post({ type, id: x.id })) refreshToday(); else b.disabled = false; };
+      li.append(b);
+    }
+    list.append(li);
+  });
+}
+$('timetable').onchange = async () => { await post({ type: 'timetable', name: $('timetable').value }); refreshToday(); };
+
+// ---------- drift alerts ----------
+$('driftOn').checked = store.get('drift') === '1';
+$('driftOn').onchange = () => {
+  store.set('drift', $('driftOn').checked ? '1' : '');
+  if ($('driftOn').checked && 'Notification' in window) Notification.requestPermission();
+  if (!$('driftOn').checked) $('drift').hidden = true;
+};
+function drift(v) {
+  const wasted = v.effective === 9;
+  if (!wasted) $('drift').hidden = true;
+  else if (!wasWasted && v.override != null && $('driftOn').checked) { // an override, not a manual "Wasted" tap
+    const msg = 'Drifting. Back to ' + (LEGEND[v.base] || 'focus') + '.';
+    $('drift').textContent = msg; $('drift').hidden = false;
+    if ('serviceWorker' in navigator && window.Notification && Notification.permission === 'granted')
+      navigator.serviceWorker.ready.then(r => r.showNotification('KAIROS', { body: msg, tag: 'drift' })).catch(() => {});
+  }
+  wasWasted = wasted;
+}
+
+// ---------- page ----------
+const sync = () => flush().then(refresh);
+function show() {
+  const ok = ready();
+  $('settings').hidden = ok && !show.force; $('main').hidden = $('expenseSec').hidden = $('todaySec').hidden = $('camSec').hidden = !ok;
+  timers.forEach(clearInterval);
+  if (!ok) return;
+  if (view) { render(optimistic(view)); say(nowText()); }
+  sync().then(refreshToday);
+  timers = [setInterval(sync, 60000), setInterval(refreshToday, 300000)]; // also while hidden: drift alerts need it
+}
+window.addEventListener('online', () => sync().then(refreshToday));
 $('showSettings').onclick = e => { e.preventDefault(); show.force = true; $('settings').hidden = false; $('url').value = store.get('url'); };
 $('settingsForm').onsubmit = e => { e.preventDefault(); store.set('url', $('url').value.trim()); store.set('token', $('token').value.trim()); show.force = false; show(); };
-$('wake').onclick = () => post({ type: 'wake' });
+$('wake').onclick = () => post({ type: 'set', code: 7 }); // not `wake`: the button must work during quiet hours too
 $('expense').onsubmit = async e => {
   e.preventDefault();
-  const amount = parseFloat($('amt').value.replace(',', '.'));
+  const raw = $('amt').value.trim(); // "1,234.50" is thousands, "12,50" is a decimal comma
+  const amount = Number(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(raw) ? raw.replace(/,/g, '') : raw.replace(',', '.'));
   if (!isFinite(amount) || amount <= 0) return say('Bad amount', true);
-  await post({ type: 'expense', amount, category: $('cat').value || undefined, merchant: $('note').value });
-  $('amt').value = $('note').value = '';
+  $('add').disabled = true;
+  try {
+    const r = await post({ type: 'expense', amount, category: $('cat').value || undefined, merchant: $('note').value });
+    if (!r) return;
+    $('amt').value = $('note').value = '';
+    if (r === 'queued') return;
+    say((r.expense.status === 'ok' ? 'Added' : 'Not counted (' + r.expense.status + ')') + ' S$' + r.expense.amount.toFixed(2));
+    refreshToday();
+  } finally { $('add').disabled = false; }
 };
 
 // Camera focus check. No images leave the device: frames are analysed locally by coco-ssd
-// in the browser; only the boolean "phone seen" is sent to the server.
+// in the browser; only the boolean "phone seen" is sent to the server. Never queued.
 let camTimer, stream, model, lastPhone = null;
-const load = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.append(s); });
+const load = (src, integrity) => new Promise((res, rej) => {
+  const s = document.createElement('script');
+  s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous';
+  s.onload = res; s.onerror = () => { s.remove(); rej(new Error('could not load the model library')); };
+  document.head.append(s);
+});
+async function sendPhone(phone) {
+  seq++;
+  try { apply(await api({ type: 'camera', phone })); lastPhone = phone; }
+  catch (e) { say(e.message, true); }
+}
 async function check() {
   try {
     const preds = await model.detect($('vid'));
+    if (!$('cam').checked) return;
     const phone = preds.some(p => p.class === 'cell phone' && p.score > 0.5);
     $('camText').textContent = 'Last check ' + new Date().toLocaleTimeString() + ': ' + (phone ? 'phone seen' : 'no phone');
-    if (phone !== lastPhone) { lastPhone = phone; await post({ type: 'camera', phone }); }
+    if (phone || phone !== lastPhone) await sendPhone(phone);
+    if (!$('cam').checked && lastPhone) await sendPhone(false); // unticked while that was in flight
   } catch (e) { say(e.message, true); }
 }
+function stopStream() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
 $('cam').onchange = async () => {
+  clearInterval(camTimer);
   if (!$('cam').checked) {
-    clearInterval(camTimer); if (stream) stream.getTracks().forEach(t => t.stop());
-    $('vid').hidden = true; $('camText').textContent = ''; lastPhone = null; return;
+    stopStream(); $('vid').hidden = true; $('camText').textContent = '';
+    if (lastPhone) await sendPhone(false);
+    lastPhone = null; return;
   }
   try {
     $('camText').textContent = 'Loading model...';
     if (!model) {
-      await load('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs');
-      await load('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd');
+      await load('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js', 'sha384-vE8hbVJ4lezako5rlvE7bY0BVzWlFhZncPlckrqNwcUQpVtgbENTgZ8TBbnPjZre');
+      await load('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js', 'sha384-7qLdgfEQyO9ZQi9ArRHigK+IBto4XPk468jAqc+fnsXaZIcMAhQeLwzggRK7aESl');
       model = await cocoSsd.load();
     }
     stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    if (!$('cam').checked) return stopStream();
     $('vid').srcObject = stream; $('vid').hidden = false; await $('vid').play();
-    check(); camTimer = setInterval(check, 60000);
-  } catch (e) { $('cam').checked = false; $('camText').textContent = ''; say('Camera: ' + e.message, true); }
+    clearInterval(camTimer); check(); camTimer = setInterval(check, 60000);
+  } catch (e) { stopStream(); $('vid').hidden = true; $('cam').checked = false; $('camText').textContent = ''; say('Camera: ' + e.message, true); }
 };
+window.addEventListener('pagehide', () => {
+  if (lastPhone && navigator.sendBeacon(store.get('url'), JSON.stringify({ type: 'camera', phone: false, token: store.get('token') }))) lastPhone = false;
+});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 show();
 </script>
 </body>
