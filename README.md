@@ -7,7 +7,7 @@ A personal time and expense tracker that fills in a Google Sheet for you. You ta
 It runs on your own Google account and a static page on GitHub Pages. There is no server to run, no database, no build step and nothing to install.
 
 <p>
-  <img align="top" src="docs/page.png" width="30%" alt="The KAIROS page: activity buttons, an expense form, and strips showing today's actual and planned hours">
+  <img align="top" src="docs/page.png" width="30%" alt="The KAIROS page: the current activity with a timer and the plan line, ten activity buttons, today's actual and planned hours, and expenses">
   <img align="top" src="docs/dashboard.png" width="66%" alt="The dashboard tab: monthly average hours per activity, efficiency, spending and four charts">
 </p>
 
@@ -31,6 +31,7 @@ The web page and the dashboard, with made-up data.
 ## What it does
 
 - **One-tap logging.** Tap an activity and it counts until you tap another.
+- **Now at a glance.** See what you are doing and for how long, what your timetable says now and next, and switch to it in one tap.
 - **Hours filled for you.** Each hour in the sheet gets the activity that took most of it.
 - **Expenses with undo.** Add an amount on the page, and take it back if it was wrong.
 - **Bank email import.** DBS alerts in Gmail become expenses (optional).
@@ -171,11 +172,11 @@ It worked if the page shows boxes for the URL and the token.
 5. Tap what you are doing.
 6. On your phone, open the same page.
 7. Enter the same two values and choose **Save**.
-8. In the phone browser, choose **Add to Home screen**.
+8. In the phone browser, choose **Add to Home screen**. If the browser offers **Install**, choose that: the page then opens like an app, without the address bar.
 
 If the Home screen icon asks for the two values again, enter them there too.
 
-It worked if the line near the bottom of the page says `Now: ...`, today's row in `TIME TRACKER` has the code in the current hour, and a `LOG` tab has appeared. If the page shows an error instead, see [Troubleshooting](#troubleshooting).
+It worked if the top of the page shows the activity you tapped, today's row in `TIME TRACKER` has the code in the current hour, and a `LOG` tab has appeared. If the page shows an error instead, see [Troubleshooting](#troubleshooting).
 
 ### Optional extras
 
@@ -186,31 +187,46 @@ It worked if the line near the bottom of the page says `Now: ...`, today's row i
 
 ## Using it
 
+### Now
+
+The top of the page shows your current activity, how long it has run and when it began.
+
+- **Started earlier?** is for a tap that came late. Tap it, then **5 min**, **15 min**, **30 min** or **1 h**. Presses add up, up to 48 hours back, and nothing changes until you choose **Save start**. The hours are then refilled. **Cancel** leaves everything as it was. If you tapped something else inside the time you move back over, those minutes stay with that other activity.
+- The **Plan:** line shows what your [timetable](#timetables) says now, and what comes next. **Switch** logs it. **On plan** means you are already doing it.
+- While the current activity is Sleep, the page shows **I'm awake**, which logs Essentials.
+
+After 12 hours without a tap, the page asks what you are doing now.
+
 ### Activities
 
-Tap a button to say what you are doing now. It highlights at once and shows a spinner until the server confirms it. A correction within a minute replaces a tap that has not been sent yet. After 12 hours without a tap, the page asks what you are doing now.
+Tap a button to say what you are doing now. It highlights at once and shows a spinner until the server confirms it. A correction within a minute replaces a tap that has not been sent yet. The small figure under a name is today's hours in that activity.
 
-While the current activity is Sleep, the page shows **I'm awake**, which logs Essentials.
+On a computer, hold Alt and press an activity's digit to tap it. That is for Chrome and Edge on Windows. Other browsers use other keys.
 
-To fix a wrong hour, type the right code into its cell in `TIME TRACKER`. Clear the cell to hand it back to KAIROS.
+Messages about saving appear at the bottom of the screen.
+
+To fix an older hour, or a single one, type the right code into its cell in `TIME TRACKER`. Clear the cell to hand it back to KAIROS.
+
+### Today
+
+Two strips show the day from midnight to midnight: **Actual** is the hours logged, and **Plan** is your timetable in half-hours. A line marks the time now. Under them are four figures:
+
+| Figure | Meaning |
+|---|---|
+| Productive | logged hours in codes 1-4, out of the hours your plan gives to those codes |
+| Wasted | logged hours in code 9 |
+| Efficiency | logged hours in codes 1-4, divided by logged waking hours |
+| Plan match | of the logged hours that have a plan, the share where the code equals either half-hour of the plan |
+
+**Plan for today** lists the day's blocks with their start times.
+
+The **Plan** strip, **Plan for today** and plan match appear once you choose a [timetable](#timetables).
 
 ### Expenses
 
 Enter an amount such as `12.50`, `12,50` or `1,234.50`, add a note if you like, and choose **Add expense**. With **Auto category**, KAIROS picks the category from keywords in the note.
 
-The page lists the last five expenses, each with **Undo** or **Restore**. Amounts you type into `EXPENDATURE TRACKER` yourself are kept. KAIROS adds to them.
-
-### Today
-
-| Item | Meaning |
-|---|---|
-| **Actual** | the hours logged today |
-| **Plan** | your timetable in half-hours |
-| Efficiency | logged hours in codes 1-4, divided by logged waking hours |
-| Plan match | of the logged hours that have a plan, the share where the code equals either half-hour of the plan |
-| Spent | today's total in S$ |
-
-Plan and plan match appear once you choose a [timetable](#timetables).
+The page shows today's total in S$ and the last five expenses, each with **Undo** or **Restore**. Amounts you type into `EXPENDATURE TRACKER` yourself are kept. KAIROS adds to them.
 
 ### Focus check
 
@@ -295,7 +311,7 @@ A label becomes a code when it contains one of these as a whole word. So `lec` m
 | 7 Essentials | `reveille`, `wash`, `breakfast`, `brunch`, `lunch`, `dinner`, `tea`, `travel`, `laundry`, `chores`, `grocery`, `groceries`, `errands`, `admin`, `journal`, `plan`, `planning` |
 | 8 Rest | `rest`, `break`, `leisure` |
 
-Choose the timetable on the page under **Today**. Changes to the tab show within about 15 minutes. You can have several timetable tabs. To bring one in from another spreadsheet, right-click its tab and choose **Copy to > Existing spreadsheet**.
+Choose the timetable on the page under **Today**. The **Plan:** line and **Plan for today** show your own words from the timetable. The words in the table above only decide the code, which sets the colour, what **Switch** logs and plan match. Changes to the tab show within about 15 minutes. You can have several timetable tabs. To bring one in from another spreadsheet, right-click its tab and choose **Copy to > Existing spreadsheet**.
 
 It worked if your timetable is in the list and a **Plan** strip appears when you choose it.
 
@@ -348,7 +364,7 @@ It worked if `A7:A18` shows the twelve months of the year and no cell shows an e
 
 `LOG` and `EXPENSE LOG` create themselves on first use. Don't rename the tabs or move the columns unless you change the constants at the top of `Code.gs`. The dashboard formulas use the tab names too.
 
-In `LOG`, base is what you tapped, override is 9 while the focus check sees a phone, and effective is the one that counts.
+In `LOG`, base is what you tapped, override is 9 while the focus check sees a phone, and effective is the one that counts. The note `offline` marks a tap that arrived late, or whose start you moved back.
 
 The script keeps its own state under **Project Settings > Script Properties**: `STATE` (current activity), `TIMETABLE` (the chosen one), `DBS_LAST` (newest imported email) and `FX_...` (last known exchange rates). Leave those alone. Only `TOKEN` is yours to set.
 
@@ -404,9 +420,11 @@ Run `setupYear` on 1 January, or by 2 January at the latest, because only yester
 3. Run `installTriggers`.
 4. [Deploy a new version](#after-changing-the-script).
 
+The page also works with an older script. What that script doesn't send, such as the timer, stays hidden until you deploy.
+
 ### Changing the token
 
-Change the `TOKEN` script property, then enter the new token on each device under **settings** at the bottom of the page. It works at once, with no new deployment.
+Change the `TOKEN` script property, then enter the new token on each device under **Settings** at the top of the page. It works at once, with no new deployment.
 
 ### Switching it off
 
@@ -414,8 +432,8 @@ Archive the deployment under **Deploy > Manage deployments**, delete the trigger
 
 ## Privacy and security
 
-- Your data lives in your Google Sheet. The script address and token are kept in each browser's local storage. Nothing personal goes into the repository.
-- The URL and token together are the only key. Whoever has both can log and undo entries, choose the timetable, and read today's summary, the last five expenses and the timetable names. They cannot read your mailbox or the rest of the sheet.
+- Your data lives in your Google Sheet. The script address and token are kept in each browser's local storage, along with unsent taps and expenses and a copy of today's summary. Nothing personal goes into the repository.
+- The URL and token together are the only key. Whoever has both can log and undo entries, choose the timetable, and read today's summary (with the words in today's timetable), the last five expenses and the timetable names. They cannot read your mailbox or the rest of the sheet.
 - Never commit the URL or the token.
 - Keep the spreadsheet and its Drive folder **Restricted**.
 - The Gmail permission that Google shows covers your whole mailbox. The script only searches for the senders in `DBS_SENDERS` and adds one label.
@@ -429,13 +447,13 @@ Send a GET to your `/exec` URL with `token` in the query to read the current act
 
 | `type` | Fields |
 |---|---|
-| `set` | `code`: whole number 0 to 9. Optional `t`: time in milliseconds, used if it is in the past 48 hours |
+| `set` | `code`: whole number 0 to 9. Optional `t`: time in milliseconds, used if it is in the past 48 hours. The current activity with a `t` before its start moves the start back |
 | `camera` | `phone`: `true` or `false` |
 | `expense` | `amount`: above 0, a number or text such as `"USD20"` (in text, commas separate thousands), up to 1,000,000 for SGD. Optional `category`, `merchant` (80 characters), `id` (64 characters, a repeat is not counted twice), `t` (used up to 31 days back) |
 | `undo`, `restore` | `id`: an expense among the last 500 |
 | `timetable` | `name`: a timetable tab, or empty for none |
 
-A successful reply has `ok`, `base`, `override`, `effective`, `label`, `legend` and `stale`. An `expense` reply adds `expense`, and `today=1` adds `today`. An error looks like `{"ok":false,"error":"bad code"}`. If it also has `"retry":true`, sending the same request again may work.
+A successful reply has `ok`, `base`, `override`, `effective`, `label`, `legend`, `since` and `stale`. `since` is when the current activity began, in milliseconds. An `expense` reply adds `expense`, and `today=1` adds `today`. In `today`, `plan` is 48 half-hour codes and `labels` is the timetable's own words for the same half-hours. An error looks like `{"ok":false,"error":"bad code"}`. If it also has `"retry":true`, sending the same request again may work.
 
 ```sh
 curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
@@ -446,7 +464,7 @@ curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `unauthorized` | the token doesn't match the `TOKEN` script property | enter it again under **settings** |
+| `unauthorized` | the token doesn't match the `TOKEN` script property | enter it again under **Settings** |
 | `no connection` or `unreadable reply from server`, although the internet works | not the `/exec` address, or access isn't "Anyone" | open the address in a private window. It should answer `{"ok":false,"error":"unauthorized"}` |
 | `No tab named ...` | a tab is missing or renamed | restore the name, or change the constant in `Code.gs` |
 | `date not found in expense sheet; run setupYear()` | the expense's date is not in column A of `EXPENDATURE TRACKER` | in a new year, run `setupYear`. Otherwise put the dates back and do not run it |
@@ -471,19 +489,23 @@ curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
 ## Development
 
 ```text
-apps-script/Code.gs   the whole backend, pasted into Apps Script
-web/index.html        the whole web page
-web/sw.js             opens the page offline and handles notification clicks
-docs/                 the dashboard formulas and the pictures in this README
-test/logic.test.js    tests for the pure logic
-test/glue.test.js     tests for the sheet, email and request handling
+apps-script/Code.gs       the whole backend, pasted into Apps Script
+web/index.html            the whole web page
+web/sw.js                 opens the page offline and handles notification clicks
+web/manifest.webmanifest  lets the page be installed like an app
+web/icon.png              the app icon
+docs/                     the dashboard formulas and the pictures in this README
+test/logic.test.js        tests for the pure logic
+test/glue.test.js         tests for the sheet, email and request handling
+test/page.test.js         tests for the pure logic in the page
 ```
 
-Run the tests with Node. There is nothing to install. They run `Code.gs` outside Google, with small in-memory stand-ins for the Google services where needed.
+Run the tests with Node. There is nothing to install. The first two run `Code.gs` outside Google, with small in-memory stand-ins for the Google services where needed.
 
 ```sh
 node test/logic.test.js
 node test/glue.test.js
+node test/page.test.js
 ```
 
 To try the page locally, run this and open `http://localhost:8000`:
