@@ -1,0 +1,30 @@
+const assert = require('assert'), fs = require('fs'), vm = require('vm'), path = require('path');
+// the pure block of the page: from its marker to the next one
+const html = fs.readFileSync(path.join(__dirname, '../web/index.html'), 'utf8');
+const src = html.split('// ---------- pure (test/page.test.js) ----------')[1].split('// ----------')[0];
+const LEGEND = ['Sleep', 'School/Work', 'Study/Learning', 'Projects', 'Exercise', 'Faith', 'Social', 'Essentials', 'Rest', 'Wasted'];
+const { dur, block } = vm.runInNewContext(src + '; ({ dur, block })', { LEGEND });
+const MIN = 60000;
+
+assert.strictEqual(dur(0), 'just started');
+assert.strictEqual(dur(MIN - 1), 'just started');
+assert.strictEqual(dur(-5 * MIN), 'just started'); // the server's clock a little ahead
+assert.strictEqual(dur(24 * MIN), '24 min');
+assert.strictEqual(dur(84 * MIN), '1 h 24 min');
+assert.strictEqual(dur(120 * MIN), '2 h');
+
+const same = (t, i, name, code, end) => assert.deepStrictEqual({ ...block(t, i) }, { name, code, end });
+const plan = new Array(48).fill(0), labels = new Array(48).fill('');
+plan.fill(7, 14, 18); labels.fill('Breakfast', 14, 16); labels.fill('Travel', 16, 18); // two labels, one code
+plan.fill(3, 40); labels.fill('Garden sensor', 40);
+plan[20] = null; labels[20] = 'Mystery';
+same({ plan, labels }, 0, 'Sleep', 0, 14); // nothing listed: the legend's name
+same({ plan, labels }, 14, 'Breakfast', 7, 16);
+same({ plan, labels }, 17, 'Travel', 7, 18);
+same({ plan, labels }, 20, 'Mystery', null, 21);
+same({ plan, labels }, 41, 'Garden sensor', 3, 48); // to midnight
+same({ plan }, 14, 'Essentials', 7, 18); // an older deployment sends no labels
+same({ plan }, 40, 'Projects', 3, 48);
+same({ plan }, 20, 'Free', null, 21); // unknown code and no label
+
+console.log('page tests passed');

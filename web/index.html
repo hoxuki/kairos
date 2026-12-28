@@ -7,50 +7,128 @@
 <title>KAIROS</title>
 <link rel="preconnect" href="https://script.google.com" crossorigin>
 <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
 <style>
-  :root { --bg:#0f1115; --card:#1a1d24; --fg:#e8eaf0; --mute:#8b92a3; --acc:#6ea8ff; --bad:#ff6b6b; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.4 system-ui,sans-serif; padding:16px; max-width:640px; margin-inline:auto; }
-  h1 { font-size:1.1rem; letter-spacing:.2em; margin:0 0 12px; }
-  section { margin-bottom:20px; }
-  button, input, select { font:inherit; color:inherit; background:var(--card); border:2px solid #2a2f3a; border-radius:12px; padding:14px; min-height:52px; width:100%; }
+  :root { color-scheme:dark; --bg:#0f1115; --card:#1a1d24; --line:#2a2f3a; --fg:#e8eaf0; --mute:#9aa1b2; --acc:#6ea8ff; --bad:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0 auto; background:var(--bg); color:var(--fg); font:16px/1.4 system-ui,sans-serif; padding:12px 16px calc(80px + env(safe-area-inset-bottom)); max-width:640px; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
+  h1 { font-size:1.1rem; letter-spacing:.2em; margin:0; line-height:1.2; }
+  header p { margin:0; }
+  h2 { font-size:1rem; margin:0; }
+  header p, .small, .mute { color:var(--mute); }
+  header p, .small { font-size:.8rem; }
+  button, input, select { font:inherit; color:inherit; background:var(--card); border:2px solid var(--line); border-radius:12px; padding:8px 12px; min-height:48px; min-width:0; }
   button { cursor:pointer; }
-  button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid var(--acc); }
-  #wake { background:#f5b800; color:#111; font-size:1.8rem; font-weight:700; min-height:110px; margin-bottom:16px; border:0; }
-  #grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-  #grid button { text-align:left; display:flex; gap:10px; align-items:center; }
-  #grid b { font-size:1.4rem; width:1.5ch; }
-  #grid button.on { border-color:var(--acc); background:#1f2c44; }
-  form { display:grid; gap:10px; }
-  #status { color:var(--mute); min-height:1.4em; }
-  #status.err { color:var(--bad); }
-  video { width:96px; border-radius:8px; display:block; margin-top:8px; }
-  label.row { display:flex; gap:10px; align-items:center; }
-  label.row input { width:auto; min-height:0; }
-  a { color:var(--acc); }
-  #status, #dropped { overflow-wrap:anywhere; }
-  #dropped { color:var(--bad); white-space:pre-line; cursor:pointer; }
-  h2 { font-size:1rem; }
-  .strip { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; height:22px; background:var(--card); border-radius:6px; overflow:hidden; margin:2px 0 8px; }
-  #planStrip { height:12px; }
-  .ticks { display:grid; grid-template-columns:repeat(4,1fr); color:var(--mute); font-size:.75rem; }
-  #recent { list-style:none; padding:0; display:grid; gap:8px; }
-  #recent li { display:flex; gap:10px; align-items:center; justify-content:space-between; }
-  #recent button { width:auto; min-height:44px; padding:8px 14px; }
-  #drift { background:#4a1518; border:2px solid var(--bad); border-radius:12px; padding:14px; margin-bottom:16px; font-weight:700; }
   button:disabled { opacity:.5; }
+  :focus-visible { outline:3px solid var(--acc); outline-offset:1px; }
+  ::placeholder { color:var(--mute); opacity:1; }
+  .btn-s { min-height:44px; border-radius:8px; font-size:.875rem; }
+  .go { background:var(--acc); border-color:var(--acc); color:#0f1115; font-weight:600; }
+  #showSettings { background:none; border:0; margin-right:-12px; color:var(--mute); }
+  section, #drift, #dropped { background:var(--card); border-radius:12px; padding:12px; margin:0 0 12px; }
+  #drift { background:#4a1518; border:2px solid var(--bad); font-weight:700; }
+  #dropped { border:2px solid var(--bad); color:var(--bad); white-space:pre-line; cursor:pointer; overflow-wrap:anywhere; }
+  .head { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:32px; margin-bottom:8px; }
+
+  .chip { display:inline-grid; place-items:center; flex:none; width:30px; height:30px; border-radius:8px; color:#0f1115; font:700 1.2rem/1 system-ui,sans-serif; vertical-align:2px; }
+  #nowName { font-size:1.5rem; line-height:1.3; overflow-wrap:anywhere; }
+  #nowName .chip { margin-right:8px; }
+  #nowNote { margin:4px 0 0; }
+  summary { cursor:pointer; min-height:44px; list-style:none; display:flex; align-items:center; border-radius:8px; }
+  summary::-webkit-details-marker { display:none; }
+  #nowSince { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:8px; width:100%; }
+  #nowSince b { font-size:1.25rem; font-weight:600; font-variant-numeric:tabular-nums; }
+  #nowSince .link { margin-left:auto; color:var(--acc); font-size:.8rem; }
+  #earlier { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; padding:4px 0; }
+  #earlier button { background:var(--line); padding:4px; }
+  #saveStart { width:100%; margin:4px 0; }
+  #wake { width:100%; min-height:56px; margin-top:8px; background:#f5b800; color:#111; font-size:1.25rem; font-weight:700; border:0; }
+  #planRow { display:flex; align-items:center; gap:12px; border-top:1px solid var(--line); margin-top:8px; padding-top:8px; }
+  #planRow > div { flex:1; min-width:0; }
+  #planName { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #switch { flex:none; padding-inline:16px; }
+  #onPlan { flex:none; }
+
+  #grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+  #grid button { position:relative; display:flex; gap:10px; align-items:center; text-align:left; min-height:56px; padding:6px 8px; line-height:1.2; overflow-wrap:anywhere; }
+  #grid button > span:last-child { min-width:0; }
+  #grid small { display:block; color:var(--mute); font-size:.8rem; }
+  #grid button.on { border-color:var(--c); background:color-mix(in srgb, var(--c) 20%, var(--card)); font-weight:600; }
+
+  #strips { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:8px; align-items:center; }
+  #strips .small { grid-column:1; grid-row:1; }
+  .strip { grid-column:2; grid-row:1; display:grid; grid-template-columns:repeat(48,minmax(0,1fr)); height:20px; background:var(--line); border-radius:4px; overflow:hidden; }
+  .strip span { height:100%; border-right:2px solid var(--card); }
+  .strip span:last-child { border:0; }
+  #planBox { display:contents; }
+  #planStrip { grid-row:2; height:10px; margin-top:6px; }
+  #strips #planBox .small { grid-row:2; margin-top:6px; }
+  #mark { grid-column:2; grid-row:1 / 3; align-self:stretch; justify-self:start; width:2px; margin-block:-3px; background:var(--fg); pointer-events:none; }
+  .ticks { grid-column:2; grid-row:3; display:grid; grid-template-columns:repeat(4,1fr); color:var(--mute); font-size:.75rem; margin-top:4px; white-space:nowrap; }
+  #stats { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin:12px 0 0; text-align:center; }
+  #stats div { display:flex; flex-direction:column-reverse; flex:1; }
+  #stats dt { color:var(--mute); font-size:.75rem; white-space:nowrap; }
+  #stats dd { margin:0; font-weight:600; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  #timetable { min-height:44px; max-width:65%; border-radius:8px; padding:4px 8px; font-size:.875rem; background:var(--card); }
+  #agenda { border-top:1px solid var(--line); margin-top:12px; }
+  #agenda summary { justify-content:space-between; margin-bottom:-12px; padding-bottom:4px; min-height:52px; }
+  #agenda summary::after { content:'\203A'; color:var(--mute); font-size:1.4rem; }
+  #agenda[open] summary::after { rotate:90deg; }
+  #agenda[open] summary { margin-bottom:0; }
+  #agenda ul { list-style:none; margin:12px 0 0; padding:0; display:grid; gap:4px; font-size:.875rem; }
+  #agenda li { display:grid; grid-template-columns:5em 10px minmax(0,1fr); gap:8px; align-items:baseline; overflow-wrap:anywhere; }
+  #agenda li i { width:10px; height:10px; border-radius:50%; background:var(--line); }
+  #agenda li span:first-child { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #agenda li.past { color:var(--mute); }
+  #agenda li[aria-current] { font-weight:700; }
+
+  #expense { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  #cat { padding-inline:6px; font-size:.875rem; }
+  #expense input, #expense select { background:var(--bg); width:100%; }
+  #add { background:var(--line); font-weight:600; }
+  #recent { list-style:none; padding:0; margin:0; }
+  #recent li { display:flex; gap:8px; align-items:center; border-top:1px solid var(--line); margin-top:8px; padding-top:8px; min-height:52px; }
+  #recent .what { flex:1; min-width:0; overflow-wrap:anywhere; }
+  #recent .small { display:block; }
+  #recent .amt { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  #recent button { flex:none; width:5em; padding:4px; }
+  #recent li.undone .what > span:first-child, #recent li.undone .amt { text-decoration:line-through; color:var(--mute); }
+  #recent li.busy::after { margin:0; }
+
+  .checks { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:8px; font-size:.9375rem; }
+  label.row { display:flex; gap:6px; align-items:center; min-height:44px; }
+  label.row input { margin:0; min-height:0; width:20px; height:20px; accent-color:var(--acc); }
+  video { width:96px; border-radius:8px; display:block; margin:8px 0; }
+  #settingsForm { display:grid; gap:12px; }
+  #settingsForm input { display:block; width:100%; margin-top:4px; background:var(--bg); }
+
+  #status { position:fixed; z-index:1; left:50%; bottom:calc(12px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px); margin:0; padding:8px 16px; background:var(--line); border:1px solid #3a4150; border-radius:24px; font-size:.875rem; overflow-wrap:anywhere; pointer-events:none; }
+  #status:empty { opacity:0; }
+  #status.err { color:var(--bad); border-color:var(--bad); }
   .busy { position:relative; }
   .busy::after { content:''; flex:none; width:16px; height:16px; margin-left:auto; border:2px solid var(--mute); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
   #grid .busy::after { position:absolute; top:4px; right:4px; width:13px; height:13px; }
   #status.busy::after { display:inline-block; margin-left:8px; vertical-align:-3px; }
   @keyframes spin { to { transform:rotate(1turn); } }
   @media (prefers-reduced-motion: reduce) { .busy::after { animation-duration:4s; } }
+  @media (max-width:379px) { #grid { font-size:.9375rem; } #grid button { gap:8px; padding-inline:6px; } }
+  @media (max-width:339px) { body { padding-inline:12px; } #grid { font-size:.875rem; } #grid button { gap:6px; padding-inline:4px; } }
+  @media (min-width:860px) {
+    body { max-width:1000px; }
+    #app { columns:2; column-gap:16px; }
+    #app > * { break-inside:avoid; }
+    #todaySec { break-before:column; }
+  }
   [hidden] { display:none !important; }
 </style>
 </head>
 <body>
-<h1>KAIROS</h1>
-<p style="color:var(--mute);margin:-8px 0 12px;font-size:.8rem">Keeps An Intelligent Record Of Self</p>
+<header>
+  <div><h1>KAIROS</h1><p>Keeps An Intelligent Record Of Self</p></div>
+  <button id="showSettings" class="btn-s" type="button" aria-expanded="false" aria-controls="settings">Settings</button>
+</header>
 
 <section id="settings" hidden>
   <form id="settingsForm">
@@ -61,47 +139,67 @@
 </section>
 
 <div id="drift" role="alert" hidden></div>
+<p id="dropped" role="alert" title="Tap to dismiss" tabindex="0" hidden></p>
 
-<section id="main" hidden>
+<main id="app" hidden>
+<section id="now" aria-label="Now" hidden>
+  <h2 id="nowName"></h2>
+  <p id="nowNote" class="small" hidden></p>
+  <details id="fix">
+    <summary><span id="nowSince"><b></b> <span class="small"></span> <span class="link">Started earlier?</span></span></summary>
+    <div id="earlier" role="group" aria-label="Started earlier by">
+      <button type="button" class="btn-s" data-min="5">5 min</button><button type="button" class="btn-s" data-min="15">15 min</button><button type="button" class="btn-s" data-min="30">30 min</button><button type="button" class="btn-s" data-min="60">1 h</button>
+    </div>
+    <button id="saveStart" class="btn-s go" type="button">Save start</button>
+  </details>
   <button id="wake" type="button">I'm awake ☀️</button>
-  <div id="grid" role="group" aria-label="Current activity"></div>
+  <div id="planRow" hidden>
+    <div><div id="planName"></div><div id="planNext" class="small"></div></div>
+    <button id="switch" class="btn-s go" type="button">Switch</button>
+    <span id="onPlan" class="small">✓ On plan</span>
+  </div>
 </section>
 
-<section id="expenseSec" hidden>
-  <h2 style="font-size:1rem">Expense</h2>
+<div id="grid" role="group" aria-label="Current activity"></div>
+
+<section id="todaySec" hidden>
+  <div class="head"><h2>Today</h2><select id="timetable" aria-label="Timetable"><option value="">No timetable</option></select></div>
+  <div id="strips">
+    <span class="small">Actual</span><div id="actualStrip" class="strip" role="img"></div>
+    <div id="planBox" hidden><span class="small">Plan</span><div id="planStrip" class="strip" role="img"></div></div>
+    <i id="mark" aria-hidden="true"></i>
+    <div class="ticks" aria-hidden="true"><span>12 am</span><span>6 am</span><span>12 pm</span><span>6 pm</span></div>
+  </div>
+  <dl id="stats"></dl>
+  <details id="agenda" hidden><summary>Plan for today</summary><ul></ul></details>
+</section>
+
+<section id="expenseSec">
+  <div class="head"><h2>Expenses</h2><span id="spent" class="mute"></span></div>
   <form id="expense">
     <input id="amt" inputmode="decimal" placeholder="Amount" aria-label="Amount" required>
+    <input id="note" maxlength="80" placeholder="Note / merchant" aria-label="Note or merchant">
     <select id="cat" aria-label="Category">
       <option value="">Auto category</option>
       <option>FOOD</option><option>TRANSPORT</option><option>EDUCATION</option>
       <option>HEALTH</option><option>SHOPPING</option><option>MISCALLENEOUS</option>
     </select>
-    <input id="note" maxlength="80" placeholder="Note / merchant" aria-label="Note or merchant">
     <button id="add" type="submit">Add expense</button>
   </form>
   <ul id="recent" aria-label="Recent expenses"></ul>
 </section>
 
-<section id="todaySec" hidden>
-  <h2>Today</h2>
-  <div>Actual</div>
-  <div id="actualStrip" class="strip" role="img"></div>
-  <div id="planBox" hidden><div>Plan</div><div id="planStrip" class="strip" role="img"></div></div>
-  <div class="ticks" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span></div>
-  <p id="stats"></p>
-  <label>Timetable <select id="timetable"><option value="">None</option></select></label>
-</section>
-
-<section id="camSec" hidden>
-  <label class="row"><input id="cam" type="checkbox"> Focus check (camera)</label>
+<section id="camSec">
+  <div class="checks">
+    <label class="row"><input id="cam" type="checkbox"> Focus check (camera)</label>
+    <label class="row"><input id="driftOn" type="checkbox"> Drift alerts</label>
+  </div>
   <video id="vid" muted playsinline hidden></video>
-  <div id="camText" style="color:var(--mute)"></div>
-  <label class="row" style="margin-top:10px"><input id="driftOn" type="checkbox"> Drift alerts</label>
+  <div id="camText" class="small"></div>
 </section>
+</main>
 
 <p id="status" role="status"></p>
-<p id="dropped" role="alert" title="Tap to dismiss" hidden></p>
-<p><a href="#" id="showSettings">settings</a></p>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -112,7 +210,7 @@ const readJson = (k, d) => { try { return JSON.parse(store.get(k)) || d; } catch
 const COLORS = ['#6474b8', '#6ea8ff', '#b58cff', '#2ed3c6', '#7ddc5a', '#ffd84d', '#ff8fd0', '#c9a27a', '#9aa4b8', '#ff4d4d'];
 let view = readJson('view', null), LEGEND = (view && view.legend) || [], timers = [], stuck = '', seq = 0, todaySeq = 0, wasWasted = false;
 
-function say(msg, err) { $('status').textContent = msg; $('status').className = err ? 'err' : msg === 'Saving...' ? 'busy' : ''; }
+function say(msg, err) { $('status').textContent = msg; $('status').className = err ? 'err' : msg === 'Saving...' || msg === 'Loading...' ? 'busy' : ''; }
 function ready() { return !!(store.get('url') && store.get('token')); }
 
 // errors carry `drop`: the server definitely rejected the request, so resending it can't help
@@ -122,7 +220,7 @@ async function api(body, query = '') {
   try {
     r = body
       ? await fetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...body, token }) })
-      : await fetch(url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token) + query, { signal });
+      : await fetch(url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token) + query, { signal, cache: 'no-store' }); // else Chrome makes equal requests wait for each other
   } catch (e) { throw new Error('no connection'); }
   try { j = await r.json(); } catch (e) { throw new Error('unreadable reply from server'); }
   if (!j.ok) throw Object.assign(new Error(j.error || 'failed'), { drop: !j.retry && j.error !== 'unauthorized', retry: !!j.retry });
@@ -136,7 +234,7 @@ const saveQueue = q => store.set('queue', JSON.stringify(q));
 function enqueue(item) {
   const q = queue(), last = q[q.length - 1];
   // a correction within a minute replaces the unsent tap before it
-  if (item.type === 'set' && last && last.type === 'set' && item.t - last.t < 60000 && JSON.stringify(last) !== sending) q.pop();
+  if (item.type === 'set' && last && last.type === 'set' && item.t >= last.t && item.t - last.t < 60000 && JSON.stringify(last) !== sending) q.pop();
   return saveQueue([...q, item]);
 }
 function unqueue(item) {
@@ -145,19 +243,20 @@ function unqueue(item) {
   return saveQueue(q);
 }
 const waiting = () => queue().length + ' waiting' + (stuck ? ' (' + stuck + ')' : '');
-const nowText = () => queue().length ? (stuck ? 'Saved offline, ' + waiting() : 'Saving...') : !view ? '' : view.stale ? 'No tap for over 12 hours. What are you doing now?' : 'Now: ' + view.label;
+const nowText = () => queue().length ? (stuck ? 'Saved offline, ' + waiting() : 'Saving...') : '';
 function dropped(item, why) {
   const d = $('dropped');
   d.hidden = false;
   d.textContent += 'Not saved: ' + (item.type === 'set' ? LEGEND[item.code] || item.code : 'expense ' + (item.amount ?? '')) + ' (' + why + ')\n';
 }
 $('dropped').onclick = () => { $('dropped').hidden = true; $('dropped').textContent = ''; };
+$('dropped').onkeydown = e => { if (e.key === 'Enter') $('dropped').click(); };
 
 let flushing = false, sending = '';
 async function flush() {
   if (flushing || !ready() || !queue().length) return;
   flushing = true;
-  let note = '';
+  let note = '', sent = false;
   try {
     for (let item, skip = 0; (item = queue()[skip]); ) {
       try {
@@ -167,10 +266,10 @@ async function flush() {
         const j = await api(item);
         if (!skip) stuck = '';
         const stored = unqueue(item), x = j.expense;
-        apply(j);
+        apply(j); sent = true;
         if (x) {
           note = (x.status === 'ok' ? 'Added' : 'Not counted (' + x.status + ')') + ' S$' + x.amount.toFixed(2);
-          recent = [{ ...x, merchant: item.merchant, original: '' }, ...recent.filter(r => r.id !== x.id)].slice(0, 5);
+          recent = [{ ...x, time: item.t, merchant: item.merchant, original: '' }, ...recent.filter(r => r.id !== x.id)].slice(0, 5);
         }
         if (!stored) break;
         continue;
@@ -188,14 +287,31 @@ async function flush() {
   if (view) render(optimistic(view));
   renderRecent();
   say(queue().length || !note ? nowText() : note);
-  if (note) refreshToday();
+  if (sent) refreshToday();
+  return sent;
+}
+const catchUp = () => flush().then(sent => sent || refreshToday()); // today's reply includes the current activity
+
+// ---------- pure (test/page.test.js) ----------
+const dur = ms => {
+  const m = Math.floor(ms / 60000), h = Math.floor(m / 60);
+  return m < 1 ? 'just started' : [h && h + ' h', m % 60 && m % 60 + ' min'].filter(Boolean).join(' ');
+};
+// the plan's run at half-hour i. A run is equal names, not codes, so two labels of one colour stay apart.
+function block(t, i) {
+  const name = j => (t.labels && t.labels[j]) || LEGEND[t.plan[j]] || 'Free';
+  let end = i + 1;
+  while (end < 48 && name(end) === name(i)) end++;
+  return { name: name(i), code: t.plan[i], end };
 }
 
 // ---------- state ----------
 // what the server said, with taps still in the queue laid on top
 function optimistic(v) {
   const set = queue().filter(x => x.type === 'set').pop();
-  return set ? { ...v, base: set.code, override: null, stale: false, effective: set.code, label: LEGEND[set.code] } : v;
+  if (!set) return v;
+  const since = v.since === undefined ? undefined : set.code === v.base && !v.stale ? Math.min(v.since, set.t) : set.t;
+  return { ...v, base: set.code, override: null, stale: false, effective: set.code, label: LEGEND[set.code], since };
 }
 function apply(j) { // every state reply from the server comes through here
   const { today, expense, ...v } = j;
@@ -214,19 +330,79 @@ function render(s) {
     b.className = (on ? 'on' : '') + (busy ? ' busy' : '');
     b.setAttribute('aria-pressed', on); b.setAttribute('aria-busy', busy);
   });
+  renderNow();
 }
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+const chip = i => { const c = el('span', i, 'chip'); c.style.background = COLORS[i]; return c; };
 function buildGrid(g) {
   g.dataset.legend = LEGEND.join(); g.textContent = '';
   LEGEND.forEach((label, i) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    const n = document.createElement('b'); n.textContent = i;
-    const t = document.createElement('span'); t.textContent = label;
-    n.style.color = COLORS[i]; // doubles as the legend of the Today strips
-    b.append(n, t);
+    const b = el('button', ''), t = el('span', label);
+    b.type = 'button'; b.accessKey = i; b.title = 'Alt+' + i;
+    b.style.setProperty('--c', COLORS[i]);
+    t.append(el('small', ''));
+    b.append(chip(i), t); // the chips double as the legend of the Today strips
     b.onclick = () => add({ type: 'set', code: i });
     g.append(b);
   });
+}
+
+// the last `today` reply, only while it is still that day
+// ponytail: the page uses the device's clock, the sheet its own time zone.
+let today = readJson('today', null);
+const todayData = () => today && today.date === new Date().toDateString() ? today.t : null;
+const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const halfHour = i => new Date().setHours(0, i * 30, 0, 0);
+let earlier = 0; // minutes picked under "Started earlier?", not saved yet
+
+// everything that moves with the clock
+function renderNow() {
+  const s = view && optimistic(view), t = todayData(), plan = t && t.plan;
+  const d = new Date(), mins = d.getHours() * 60 + d.getMinutes(), at = Math.floor(mins / 30);
+  const doing = s && !s.stale ? s.effective : null, name = doing == null ? '' : LEGEND[doing] || s.label;
+  const timed = doing != null && s.since !== undefined, start = timed && s.since - earlier * 60000;
+  const elapsed = timed ? dur(Date.now() - start) : '';
+  document.title = (name ? name + (timed ? ' ' + elapsed : '') + ' · ' : '') + 'KAIROS';
+  $('mark').style.marginLeft = mins / 14.4 + '%';
+  [...$('grid').children].forEach((b, i) => {
+    const h = t ? t.hours.filter(c => c === i).length : 0;
+    b.querySelector('small').textContent = h ? h + ' h' : '';
+  });
+
+  $('now').hidden = !s;
+  if (s) {
+    $('nowName').textContent = '';
+    if (s.stale) $('nowName').append('What are you doing now?'); else $('nowName').append(chip(s.effective), name);
+    const note = s.stale ? 'No tap for over 12 hours.' : s.override != null ? 'Phone in view. Put it away to get back to ' + LEGEND[s.base] + '.' : '';
+    $('nowNote').textContent = note; $('nowNote').hidden = !note;
+    $('fix').hidden = !timed || s.override != null;
+    const [big, since, link] = $('nowSince').children;
+    big.textContent = elapsed; since.textContent = timed ? 'since ' + clock(start) : '';
+    link.textContent = $('fix').open ? 'Cancel' : 'Started earlier?';
+    $('saveStart').disabled = !earlier; $('saveStart').textContent = 'Save start' + (earlier ? ' ' + clock(start) : '');
+  }
+
+  $('planRow').hidden = !plan;
+  if (plan) {
+    const b = block(t, at), other = b.code != null && b.code !== doing;
+    $('planName').textContent = $('planName').title = 'Plan: ' + b.name;
+    $('planNext').textContent = b.end === 48 ? 'until midnight' : 'until ' + clock(halfHour(b.end)) + ', then ' + block(t, b.end).name;
+    $('switch').hidden = !other || !$('wake').hidden;
+    $('switch').setAttribute('aria-label', 'Switch to ' + LEGEND[b.code]);
+    $('switch').onclick = () => add({ type: 'set', code: b.code });
+    $('onPlan').hidden = b.code !== doing || doing == null;
+  }
+
+  $('agenda').hidden = !plan;
+  const list = $('agenda').querySelector('ul'); list.textContent = '';
+  for (let i = 0, b; plan && i < 48; i = b.end) {
+    b = block(t, i);
+    const li = el('li', '', b.end <= at ? 'past' : ''), dot = el('i', '');
+    if (b.code != null) dot.style.background = COLORS[b.code];
+    if (i <= at && at < b.end) li.setAttribute('aria-current', 'time');
+    li.append(el('span', clock(halfHour(i))), dot, el('span', b.name));
+    list.append(li);
+  }
 }
 
 async function refresh() {
@@ -242,15 +418,16 @@ async function refreshToday() {
     if (mine !== todaySeq) return;
     if (at === seq) apply(j);
     renderToday(j.today);
+    if ($('status').className) say(nowText()); // an old error, or Loading...
   } catch (e) { say(queue().length ? 'Offline, ' + waiting() : e.message, true); }
 }
 
 // Queues a `set` or `expense`, shows it at once and sends it. False if it could not be stored or sent.
 function add(item) {
-  item.t = Date.now();
+  item.t = item.t || Date.now(); // "Started earlier?" brings its own
   const last = queue().filter(x => x.type === 'set').pop();
-  if (item.type === 'set' && last && last.code === item.code && item.t - last.t < 60000) return true; // double tap
-  if (item.type === 'expense') item.id = crypto.randomUUID();
+  if (item.type === 'set' && last && last.code === item.code && item.t >= last.t && item.t - last.t < 60000) return true; // double tap
+  if (item.type === 'expense') item.id = crypto.randomUUID(); else { $('fix').open = false; earlier = 0; }
   if (!enqueue(item)) return post(item); // storage is blocked: send it directly
   stuck = ''; // trying again now
   if (view) render(optimistic(view));
@@ -267,56 +444,81 @@ async function post(body) {
 
 // ---------- today ----------
 const pct = x => x == null ? '-' : Math.round(x * 100) + '%';
-function strip(el, codes, name) {
-  el.textContent = '';
-  const step = 1440 / codes.length, runs = [];
-  const hm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+// `codes`: 48 half-hours. One element per run, on the 48-column grid.
+function strip(box, codes, name) {
+  box.textContent = '';
+  const runs = [];
   codes.forEach((c, i) => {
-    const what = c == null ? 'nothing' : LEGEND[c], cell = document.createElement('span');
-    if (c != null) cell.style.background = COLORS[c];
-    cell.title = hm(i * step) + ' ' + what;
-    el.append(cell);
     const last = runs[runs.length - 1];
-    if (last && last.what === what) last.end = (i + 1) * step; else runs.push({ what, start: i * step, end: (i + 1) * step });
+    if (last && last.c === c) last.end = i + 1; else runs.push({ c, start: i, end: i + 1 });
   });
-  el.setAttribute('aria-label', name + ': ' + runs.map(r => hm(r.start) + ' to ' + hm(r.end) + ' ' + r.what).join(', '));
+  const text = r => clock(halfHour(r.start)) + ' to ' + clock(halfHour(r.end)) + ' ' + (r.c == null ? 'nothing' : LEGEND[r.c]);
+  runs.forEach(r => {
+    const cell = el('span', '');
+    cell.style.gridColumn = 'span ' + (r.end - r.start);
+    if (r.c != null) cell.style.background = COLORS[r.c];
+    cell.title = text(r);
+    box.append(cell);
+  });
+  box.setAttribute('aria-label', name + ': ' + runs.map(text).join(', '));
 }
 
 function renderToday(t) {
   if (!t) return;
-  strip($('actualStrip'), t.hours, 'Actual today');
+  today = { date: new Date().toDateString(), t }; store.set('today', JSON.stringify(today));
+  $('todaySec').hidden = false;
+  strip($('actualStrip'), t.hours.flatMap(c => [c, c]), 'Actual today');
   $('planBox').hidden = !t.plan;
   if (t.plan) strip($('planStrip'), t.plan, 'Planned today');
-  $('stats').textContent = 'Efficiency ' + pct(t.efficiency) + (t.plan ? ' | Plan match ' + pct(t.match) : '') + ' | S$' + t.spent.toFixed(2) + ' spent today';
+  const focus = c => c >= 1 && c <= 4, done = t.hours.filter(focus).length;
+  $('stats').textContent = '';
+  [['Productive', t.plan ? done + ' of ' + t.plan.filter(focus).length / 2 + ' h' : done + ' h'],
+    ['Wasted', t.hours.filter(c => c === 9).length + ' h'],
+    ['Efficiency', pct(t.efficiency)],
+    ...(t.plan ? [['Plan match', pct(t.match)]] : [])].forEach(([k, v]) => {
+    const box = el('div', '');
+    box.append(el('dt', k), el('dd', v));
+    $('stats').append(box);
+  });
+  $('spent').textContent = 'S$' + t.spent.toFixed(2) + ' today';
   const sel = $('timetable'), names = JSON.stringify(t.timetables);
   if (sel.dataset.names !== names) {
     sel.dataset.names = names;
     sel.textContent = '';
-    sel.append(new Option('None', ''), ...t.timetables.map(n => new Option(n, n)));
+    sel.append(new Option('No timetable', ''), ...t.timetables.map(n => new Option(n, n)));
   }
+  sel.hidden = !t.timetables.length;
   sel.value = t.timetable;
   recent = t.expenses;
   renderRecent();
+  renderNow();
 }
 let recent = [];
+// name over a small line, amount at the right
+function row(x, sub) {
+  const li = el('li', ''), what = el('span', '', 'what');
+  what.append(el('span', x.merchant || x.category || 'Expense'), el('span', sub, 'small'));
+  li.append(what, el('span', 'S$' + x.amount.toFixed(2), 'amt'));
+  return li;
+}
 function renderRecent() {
   const list = $('recent'); list.textContent = '';
   queue().filter(x => x.type === 'expense').reverse().forEach(x => {
-    const li = document.createElement('li');
-    li.textContent = 'S$' + x.amount.toFixed(2) + (x.merchant ? ' ' + x.merchant : '') + ' - ' + (stuck ? 'waiting' : 'saving');
+    const li = row(x, stuck ? 'waiting' : 'saving');
     if (!stuck) li.className = 'busy';
     list.append(li);
   });
   recent.forEach(x => {
-    const li = document.createElement('li'), text = document.createElement('span');
-    const what = 'S$' + x.amount.toFixed(2) + (x.original ? ' (' + x.original + ')' : '') + ' ' + x.category + (x.merchant ? ', ' + x.merchant : '');
-    text.textContent = what + ' - ' + x.status;
-    li.append(text);
+    // the date and the time each stay on one line
+    const keep = text => text.replace(/\s/g, '\u00a0');
+    const when = x.time ? keep(new Date(x.time).toLocaleDateString([], { day: 'numeric', month: 'short' })) + ', ' + keep(clock(x.time)) : '';
+    const li = row(x, [x.category, when, x.original, x.status === 'failed' ? 'not counted yet' : ''].filter(Boolean).join(', '));
     const type = x.status === 'ok' ? 'undo' : x.status === 'undone' ? 'restore' : '';
+    if (x.status === 'undone') li.className = 'undone';
     if (type) {
-      const b = document.createElement('button');
-      b.type = 'button'; b.textContent = type === 'undo' ? 'Undo' : 'Restore';
-      b.setAttribute('aria-label', b.textContent + ' ' + what);
+      const b = el('button', type === 'undo' ? 'Undo' : 'Restore', 'btn-s');
+      b.type = 'button';
+      b.setAttribute('aria-label', b.textContent + ' S$' + x.amount.toFixed(2) + ' ' + x.category + (x.merchant ? ', ' + x.merchant : ''));
       b.onclick = async () => { b.disabled = true; b.textContent = type === 'undo' ? 'Undoing...' : 'Restoring...'; if (await post({ type, id: x.id })) refreshToday(); else renderRecent(); };
       li.append(b);
     }
@@ -348,15 +550,29 @@ function drift(v) {
 const sync = () => flush().then(refresh);
 function show() {
   const ok = ready();
-  $('settings').hidden = ok && !show.force; $('main').hidden = $('expenseSec').hidden = $('todaySec').hidden = $('camSec').hidden = !ok;
+  settings(!ok || !!show.force);
+  $('app').hidden = !ok;
   timers.forEach(clearInterval);
   if (!ok) return;
-  if (view) { render(optimistic(view)); say(nowText()); }
-  flush().then(refreshToday); // its reply includes the current activity
-  timers = [setInterval(sync, 60000), setInterval(refreshToday, 300000)]; // also while hidden: drift alerts need it
+  renderToday(todayData());
+  if (view) { render(optimistic(view)); say(nowText()); } else say('Loading...');
+  catchUp();
+  timers = [setInterval(sync, 60000), setInterval(refreshToday, 300000), setInterval(renderNow, 15000)]; // also while hidden: drift alerts need it
 }
-window.addEventListener('online', () => flush().then(refreshToday));
-$('showSettings').onclick = e => { e.preventDefault(); show.force = true; $('settings').hidden = false; $('url').value = store.get('url'); };
+function settings(open) { $('settings').hidden = !open; $('showSettings').setAttribute('aria-expanded', open); }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !ready()) return;
+  renderNow(); catchUp();
+});
+window.addEventListener('online', catchUp);
+$('showSettings').onclick = () => {
+  show.force = $('settings').hidden;
+  settings(show.force || !ready()); // with nothing saved there is nothing else to show
+  $('url').value = store.get('url');
+};
+$('fix').ontoggle = () => { earlier = 0; renderNow(); };
+$('earlier').onclick = e => { earlier += +e.target.dataset.min || 0; renderNow(); };
+$('saveStart').onclick = () => { const s = optimistic(view); add({ type: 'set', code: s.base, t: s.since - earlier * 60000 }); };
 $('settingsForm').onsubmit = e => { e.preventDefault(); store.set('url', $('url').value.trim()); store.set('token', $('token').value.trim()); show.force = false; show(); };
 $('wake').onclick = () => add({ type: 'set', code: 7 }); // Essentials
 $('expense').onsubmit = async e => {
