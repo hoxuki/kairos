@@ -3,7 +3,7 @@ const assert = require('assert'), fs = require('fs'), vm = require('vm'), path =
 const html = fs.readFileSync(path.join(__dirname, '../web/index.html'), 'utf8');
 const src = html.split('// ---------- pure (test/page.test.js) ----------')[1].split('// ----------')[0];
 const LEGEND = ['Sleep', 'School/Work', 'Study/Learning', 'Projects', 'Exercise', 'Faith', 'Social', 'Essentials', 'Rest', 'Wasted'];
-const { dur, block } = vm.runInNewContext(src + '; ({ dur, block })', { LEGEND });
+const { dur, block, inView } = vm.runInNewContext(src + '; ({ dur, block, inView })', { LEGEND });
 const MIN = 60000;
 
 assert.strictEqual(dur(0), 'just started');
@@ -26,5 +26,11 @@ same({ plan, labels }, 41, 'Garden sensor', 3, 48); // to midnight
 same({ plan }, 14, 'Essentials', 7, 18); // an older deployment sends no labels
 same({ plan }, 40, 'Projects', 3, 48);
 same({ plan }, 20, 'Free', null, 21); // unknown code and no label
+
+// the page keeps the last six checks (1: a phone was seen)
+const run = checks => { let hits = []; return [...checks].map(c => { hits = [...hits, c === '1'].slice(-6); return inView(hits) ? '1' : '0'; }).join(''); };
+assert.strictEqual(run('0001000000'), '0000000000'); // one wrong look
+assert.strictEqual(run('0011000000'), '0001111100'); // seen twice; put away, it counts for five more checks
+assert.strictEqual(run('0101010101'), '0001111111'); // every other look misses it
 
 console.log('page tests passed');

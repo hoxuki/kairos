@@ -101,7 +101,7 @@
   .checks { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:8px; font-size:.9375rem; }
   label.row { display:flex; gap:6px; align-items:center; min-height:44px; }
   label.row input { margin:0; min-height:0; width:20px; height:20px; accent-color:var(--acc); }
-  video { width:96px; border-radius:8px; display:block; margin:8px 0; }
+  video { width:192px; max-width:100%; border-radius:8px; display:block; margin:8px 0; }
   #settingsForm { display:grid; gap:12px; }
   #settingsForm input { display:block; width:100%; margin-top:4px; background:var(--bg); }
 
@@ -334,6 +334,9 @@ function block(t, i) {
   while (end < 48 && name(end) === name(i)) end++;
   return { name: name(i), code: t.plan[i], end };
 }
+
+// a phone counts once two of the last six checks saw it: one wrong look is not enough, and one missed look does not clear it
+function inView(hits) { return hits.filter(Boolean).length > 1; }
 
 // ---------- state ----------
 // what the server said, with taps still in the queue laid on top
@@ -626,48 +629,89 @@ $('expense').onsubmit = async e => {
 
 // Camera focus check. No images leave the device: frames are analysed locally by coco-ssd
 // in the browser; only the boolean "phone seen" is sent to the server. Never queued.
-let camTimer, stream, model, lastPhone = null;
+let ticker, stream, model, lastPhone = null, hits = [], turn = 0, seen = false, next = 0, again = 0;
 const load = (src, integrity) => new Promise((res, rej) => {
   const s = document.createElement('script');
   s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous';
   s.onload = res; s.onerror = () => { s.remove(); rej(new Error('could not load the model library')); };
   document.head.append(s);
 });
+// The model shrinks what it gets to 300x300, where a phone in the hand is a few pixels. So it sees the whole picture, then the middle and the four quarters.
+// ponytail: a general model, right about 4 times in 5 per check on photos of people using phones; one trained on webcam pictures if that is too little
+const LOOKS = [[0, 0, 1], [.25, .25, .5], [0, .5, .5], [.5, .5, .5], [0, 0, .5], [.5, 0, .5]]; // left, top and size as parts of the picture
+const part = document.createElement('canvas');
+async function look([x, y, size]) {
+  const v = $('vid'), w = v.videoWidth, h = v.videoHeight;
+  part.width = w * size; part.height = h * size;
+  part.getContext('2d').drawImage(v, x * w, y * h, part.width, part.height, 0, 0, part.width, part.height);
+  return (await model.detect(part, 20, .3)).some(p => p.class === 'cell phone');
+}
 async function sendPhone(phone) {
   seq++;
-  try { apply(await api({ type: 'camera', phone }, '', true)); lastPhone = phone; }
-  catch (e) { say(e.message, true); }
+  try { apply(await api({ type: 'camera', phone }, '', true)); lastPhone = phone; again = phone && view.override == null ? Date.now() + 60000 : 0; }
+  catch (e) { say(e.message, true); again = Date.now() + 60000; } // no message before then
 }
+async function openCam() {
+  $('cam').disabled = true; // or it could be unticked, or opened twice, halfway
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    $('vid').srcObject = stream; $('vid').hidden = false; await $('vid').play(); $('camText').textContent = 'Looking for a phone...';
+  } finally { $('cam').disabled = false; }
+}
+// One look at a time, or the page would stall. A round of LOOKS, about 5 seconds, is one check.
 async function check() {
+  if (Date.now() < next || !$('cam').checked) return;
+  next = Infinity; // not while this one is busy
+  let took = 500; // after an error, try again in 5 seconds
   try {
-    const preds = await model.detect($('vid'));
+    if (!stream.active) { // the computer slept or the camera was unplugged: wait for it
+      hits = []; turn = 0; seen = false; $('camText').textContent = 'Waiting for the camera...';
+      if (lastPhone && Date.now() > again) sendPhone(false);
+      await openCam();
+    }
+    if (tf.backend().gpgpu?.gl.isContextLost()) { // the graphics chip was reset: the model would see nothing from now on, without an error
+      const make = tf.findBackendFactory('webgl');
+      tf.removeBackend('webgl'); tf.registerBackend('webgl', make, 2); model = null;
+    }
+    model ||= await cocoSsd.load();
+    const t = Date.now();
+    seen = await look(LOOKS[turn]) || seen; took = Date.now() - t;
     if (!$('cam').checked) return;
-    const phone = preds.some(p => p.class === 'cell phone' && p.score > 0.5);
-    $('camText').textContent = 'Last check ' + new Date().toLocaleTimeString() + ': ' + (phone ? 'phone seen' : 'no phone');
-    if (phone || phone !== lastPhone) await sendPhone(phone);
-    if (!$('cam').checked && lastPhone) await sendPhone(false); // unticked while that was in flight
-  } catch (e) { say(e.message, true); }
+    turn = (turn + 1) % LOOKS.length;
+    if (turn) return;
+    hits = [...hits, seen].slice(-6);
+    const phone = inView(hits);
+    $('camText').textContent = 'Last check ' + new Date().toLocaleTimeString() + ': ' + ['no phone', 'phone not seen this time', 'phone seen, checking again', 'phone seen'][2 * seen + phone];
+    seen = false;
+    // also when a tap has cleared it with the phone still there
+    if ((phone !== lastPhone || phone && view.override == null) && Date.now() > again) await sendPhone(phone);
+    if (!$('cam').checked) { if (lastPhone) await sendPhone(false); return; } // unticked while that was in flight
+    if (phone && lastPhone && view.override == null) $('camText').textContent += ', not counted during ' + LEGEND[view.base];
+  } catch (e) { if (e.name === 'NotAllowedError') await camOff(); say(e.message, true); } // refused: don't keep asking
+  finally { next = Date.now() + 10 * took; } // without a graphics chip a look takes seconds: leave the page most of the time
 }
-function stopStream() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+async function camOff() {
+  if (ticker) ticker.terminate();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  ticker = stream = null; hits = []; turn = again = 0; seen = false;
+  $('cam').checked = false; $('vid').hidden = true; $('camText').textContent = '';
+  if (lastPhone) await sendPhone(false);
+  lastPhone = null;
+}
 $('cam').onchange = async () => {
-  clearInterval(camTimer);
-  if (!$('cam').checked) {
-    stopStream(); $('vid').hidden = true; $('camText').textContent = '';
-    if (lastPhone) await sendPhone(false);
-    lastPhone = null; return;
-  }
+  if (!$('cam').checked) return camOff();
+  $('cam').disabled = true; $('camText').textContent = 'Loading model...';
   try {
-    $('camText').textContent = 'Loading model...';
     if (!model) {
       await load('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js', 'sha384-vE8hbVJ4lezako5rlvE7bY0BVzWlFhZncPlckrqNwcUQpVtgbENTgZ8TBbnPjZre');
       await load('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js', 'sha384-7qLdgfEQyO9ZQi9ArRHigK+IBto4XPk468jAqc+fnsXaZIcMAhQeLwzggRK7aESl');
       model = await cocoSsd.load();
     }
-    stream = await navigator.mediaDevices.getUserMedia({ video: true });
-    if (!$('cam').checked) return stopStream();
-    $('vid').srcObject = stream; $('vid').hidden = false; await $('vid').play();
-    clearInterval(camTimer); check(); camTimer = setInterval(check, 60000);
-  } catch (e) { stopStream(); $('vid').hidden = true; $('cam').checked = false; $('camText').textContent = ''; say('Camera: ' + e.message, true); }
+    await openCam();
+    ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 800)']))); // a page's own timers slow to one a minute in the background
+    ticker.onmessage = check;
+  } catch (e) { await camOff(); say('Camera: ' + e.message, true); }
+  finally { $('cam').disabled = false; }
 };
 window.addEventListener('pagehide', () => {
   if (lastPhone && navigator.sendBeacon(store.get('url'), JSON.stringify({ type: 'camera', phone: false, token: store.get('token') }))) lastPhone = false;
