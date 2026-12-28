@@ -20,7 +20,8 @@
   header p, .small, .mute { color:var(--mute); }
   header p, .small { font-size:.8rem; }
   button, input, select { font:inherit; color:inherit; background:var(--card); border:2px solid var(--line); border-radius:12px; padding:8px 12px; min-height:48px; min-width:0; }
-  button { cursor:pointer; }
+  button { cursor:pointer; touch-action:manipulation; transition:transform .1s, background-color .15s, border-color .15s; }
+  button:active { transform:scale(.97); }
   button:disabled { opacity:.5; }
   :focus-visible { outline:3px solid var(--acc); outline-offset:1px; }
   ::placeholder { color:var(--mute); opacity:1; }
@@ -105,6 +106,7 @@
   #settingsForm input { display:block; width:100%; margin-top:4px; background:var(--bg); }
 
   #status { position:fixed; z-index:1; left:50%; bottom:calc(12px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px); margin:0; padding:8px 16px; background:var(--line); border:1px solid #3a4150; border-radius:24px; font-size:.875rem; overflow-wrap:anywhere; pointer-events:none; }
+  #status { transition:opacity .2s; }
   #status:empty { opacity:0; }
   #status.err { color:var(--bad); border-color:var(--bad); }
   .busy { position:relative; }
@@ -112,19 +114,33 @@
   #grid .busy::after { position:absolute; top:4px; right:4px; width:13px; height:13px; }
   #status.busy::after { display:inline-block; margin-left:8px; vertical-align:-3px; }
   @keyframes spin { to { transform:rotate(1turn); } }
-  @media (prefers-reduced-motion: reduce) { .busy::after { animation-duration:4s; } }
+  /* a line across the top while a request runs, and grey shapes where nothing is known yet */
+  #bar { position:fixed; z-index:2; inset:0 0 auto; height:3px; overflow:hidden; opacity:0; transition:opacity .3s; pointer-events:none; }
+  #bar.on { opacity:1; }
+  #bar::after { content:''; display:block; width:40%; height:100%; background:var(--acc); }
+  #bar.on::after { animation:slide 1.2s ease-in-out infinite; }
+  @keyframes slide { from { transform:translateX(-100%); } to { transform:translateX(250%); } }
+  .skel { display:block; height:56px; border-radius:12px; background:var(--card); }
+  #bar.on ~ #app .skel { background:linear-gradient(90deg, var(--card) 30%, var(--line) 50%, var(--card) 70%) 0 0 / 300% 100%; animation:shine 1.5s linear infinite; }
+  @keyframes shine { from { background-position:100% 0; } to { background-position:0 0; } }
+  section + .skel { display:none; margin-bottom:12px; }
+  section[hidden] + .skel { display:block; }
+  #now + .skel { height:156px; }
+  #todaySec + .skel { height:246px; }
+  @media (prefers-reduced-motion: reduce) { .busy::after, #bar.on::after { animation-duration:4s; } #bar.on ~ #app .skel { animation:none; } button { transition:none; } }
   @media (max-width:379px) { #grid { font-size:.9375rem; } #grid button { gap:8px; padding-inline:6px; } }
   @media (max-width:339px) { body { padding-inline:12px; } #grid { font-size:.875rem; } #grid button { gap:6px; padding-inline:4px; } }
   @media (min-width:860px) {
     body { max-width:1000px; }
     #app { columns:2; column-gap:16px; }
     #app > * { break-inside:avoid; }
-    #todaySec { break-before:column; }
+    #todaySec, #todaySec + .skel { break-before:column; }
   }
   [hidden] { display:none !important; }
 </style>
 </head>
 <body>
+<div id="bar" aria-hidden="true"></div>
 <header>
   <div><h1>KAIROS</h1><p>Keeps An Intelligent Record Of Self</p></div>
   <button id="showSettings" class="btn-s" type="button" aria-expanded="false" aria-controls="settings">Settings</button>
@@ -159,6 +175,7 @@
     <span id="onPlan" class="small">✓ On plan</span>
   </div>
 </section>
+<i class="skel"></i>
 
 <div id="grid" role="group" aria-label="Current activity"></div>
 
@@ -173,8 +190,9 @@
   <dl id="stats"></dl>
   <details id="agenda" hidden><summary>Plan for today</summary><ul></ul></details>
 </section>
+<i class="skel"></i>
 
-<section id="expenseSec">
+<section>
   <div class="head"><h2>Expenses</h2><span id="spent" class="mute"></span></div>
   <form id="expense">
     <input id="amt" inputmode="decimal" placeholder="Amount" aria-label="Amount" required>
@@ -189,7 +207,7 @@
   <ul id="recent" aria-label="Recent expenses"></ul>
 </section>
 
-<section id="camSec">
+<section>
   <div class="checks">
     <label class="row"><input id="cam" type="checkbox"> Focus check (camera)</label>
     <label class="row"><input id="driftOn" type="checkbox"> Drift alerts</label>
@@ -210,11 +228,23 @@ const readJson = (k, d) => { try { return JSON.parse(store.get(k)) || d; } catch
 const COLORS = ['#6474b8', '#6ea8ff', '#b58cff', '#2ed3c6', '#7ddc5a', '#ffd84d', '#ff8fd0', '#c9a27a', '#9aa4b8', '#ff4d4d'];
 let view = readJson('view', null), LEGEND = (view && view.legend) || [], timers = [], stuck = '', seq = 0, todaySeq = 0, wasWasted = false;
 
-function say(msg, err) { $('status').textContent = msg; $('status').className = err ? 'err' : msg === 'Saving...' || msg === 'Loading...' ? 'busy' : ''; }
+let sayTimer;
+function say(msg, err) {
+  const busy = msg === 'Saving...' || msg === 'Loading...';
+  $('status').textContent = msg; $('status').className = err ? 'err' : busy ? 'busy' : '';
+  clearTimeout(sayTimer);
+  if (msg && !err && !busy && msg !== nowText()) sayTimer = setTimeout(() => say(nowText()), 2500); // "Saved" has been read by then
+}
 function ready() { return !!(store.get('url') && store.get('token')); }
 
 // errors carry `drop`: the server definitely rejected the request, so resending it can't help
-async function api(body, query = '') {
+let running = 0;
+const bar = n => $('bar').classList.toggle('on', (running += n) > 0);
+async function api(body, query = '', quiet) { // quiet: a routine check nobody is waiting for
+  if (!quiet) bar(1);
+  try { return await request(body, query); } finally { if (!quiet) bar(-1); }
+}
+async function request(body, query) {
   const url = store.get('url'), token = store.get('token'), signal = AbortSignal.timeout(60000);
   let r, j;
   try {
@@ -256,17 +286,17 @@ let flushing = false, sending = '';
 async function flush() {
   if (flushing || !ready() || !queue().length) return;
   flushing = true;
-  let note = '', sent = false;
+  let note = '', sent = false, fresh = null;
   try {
     for (let item, skip = 0; (item = queue()[skip]); ) {
       try {
         // the server would log a tap this old as happening now
         if (item.type === 'set' && Date.now() - item.t > 172800000) throw Object.assign(new Error('over 48h old'), { drop: true });
         seq++; sending = JSON.stringify(item);
-        const j = await api(item);
+        const j = await api({ ...item, today: queue().length === skip + 1 }); // the last one brings today's figures back with it
         if (!skip) stuck = '';
         const stored = unqueue(item), x = j.expense;
-        apply(j); sent = true;
+        apply(j); sent = true; fresh = j.today;
         if (x) {
           note = (x.status === 'ok' ? 'Added' : 'Not counted (' + x.status + ')') + ' S$' + x.amount.toFixed(2);
           recent = [{ ...x, time: item.t, merchant: item.merchant, original: '' }, ...recent.filter(r => r.id !== x.id)].slice(0, 5);
@@ -286,8 +316,8 @@ async function flush() {
   } finally { flushing = false; sending = ''; }
   if (view) render(optimistic(view));
   renderRecent();
-  say(queue().length || !note ? nowText() : note);
-  if (sent) refreshToday();
+  say(queue().length || !sent ? nowText() : note || 'Saved');
+  if (sent) showToday(fresh);
   return sent;
 }
 const catchUp = () => flush().then(sent => sent || refreshToday()); // today's reply includes the current activity
@@ -364,7 +394,7 @@ function renderNow() {
   const elapsed = timed ? dur(Date.now() - start) : '';
   document.title = (name ? name + (timed ? ' ' + elapsed : '') + ' · ' : '') + 'KAIROS';
   $('mark').style.marginLeft = mins / 14.4 + '%';
-  [...$('grid').children].forEach((b, i) => {
+  document.querySelectorAll('#grid button').forEach((b, i) => {
     const h = t ? t.hours.filter(c => c === i).length : 0;
     b.querySelector('small').textContent = h ? h + ' h' : '';
   });
@@ -407,14 +437,16 @@ function renderNow() {
 
 async function refresh() {
   const at = seq;
-  try { const j = await api(); if (at === seq) { apply(j); say(nowText()); } }
+  try { const j = await api(null, '', true); if (at === seq) { apply(j); say(nowText()); } }
   catch (e) { say(queue().length ? 'Offline, ' + waiting() : e.message, true); }
 }
 
-async function refreshToday() {
+// a script that doesn't send today's figures with its reply is asked for them
+function showToday(t) { if (!t) return refreshToday(); todaySeq++; renderToday(t); }
+async function refreshToday(quiet) {
   const at = seq, mine = ++todaySeq;
   try {
-    const j = await api(null, '&today=1');
+    const j = await api(null, '&today=1', quiet);
     if (mine !== todaySeq) return;
     if (at === seq) apply(j);
     renderToday(j.today);
@@ -438,7 +470,7 @@ function add(item) {
 }
 async function post(body) {
   seq++;
-  try { const j = await api(body); apply(j); say(nowText()); return j; }
+  try { const j = await api({ ...body, today: true }); apply(j); say(queue().length ? nowText() : 'Saved'); showToday(j.today); return j; }
   catch (e) { say((body.t ? 'NOT saved: ' : '') + e.message, true); return false; }
 }
 
@@ -519,13 +551,19 @@ function renderRecent() {
       const b = el('button', type === 'undo' ? 'Undo' : 'Restore', 'btn-s');
       b.type = 'button';
       b.setAttribute('aria-label', b.textContent + ' S$' + x.amount.toFixed(2) + ' ' + x.category + (x.merchant ? ', ' + x.merchant : ''));
-      b.onclick = async () => { b.disabled = true; b.textContent = type === 'undo' ? 'Undoing...' : 'Restoring...'; if (await post({ type, id: x.id })) refreshToday(); else renderRecent(); };
+      b.disabled = !!x.wait;
+      b.onclick = async () => { // shown at once, taken back if it fails
+        const was = x.status;
+        x.status = type === 'undo' ? 'undone' : 'ok'; x.wait = true; todaySeq++; renderRecent(); // an older summary still on its way must not undo this
+        const ok = await post({ type, id: x.id });
+        x.wait = false; if (!ok) { x.status = was; renderRecent(); }
+      };
       li.append(b);
     }
     list.append(li);
   });
 }
-$('timetable').onchange = async () => { say('Saving...'); await post({ type: 'timetable', name: $('timetable').value }); refreshToday(); };
+$('timetable').onchange = async () => { say('Saving...'); if (!await post({ type: 'timetable', name: $('timetable').value })) renderToday(todayData()); };
 
 // ---------- drift alerts ----------
 $('driftOn').checked = store.get('drift') === '1';
@@ -555,9 +593,10 @@ function show() {
   timers.forEach(clearInterval);
   if (!ok) return;
   renderToday(todayData());
-  if (view) { render(optimistic(view)); say(nowText()); } else say('Loading...');
+  if (view) { render(optimistic(view)); say(nowText()); }
+  else { $('grid').innerHTML = '<i class="skel"></i>'.repeat(10); say('Loading...'); }
   catchUp();
-  timers = [setInterval(sync, 60000), setInterval(refreshToday, 300000), setInterval(renderNow, 15000)]; // also while hidden: drift alerts need it
+  timers = [setInterval(sync, 60000), setInterval(refreshToday, 300000, true), setInterval(renderNow, 15000)]; // also while hidden: drift alerts need it
 }
 function settings(open) { $('settings').hidden = !open; $('showSettings').setAttribute('aria-expanded', open); }
 document.addEventListener('visibilitychange', () => {
@@ -596,7 +635,7 @@ const load = (src, integrity) => new Promise((res, rej) => {
 });
 async function sendPhone(phone) {
   seq++;
-  try { apply(await api({ type: 'camera', phone })); lastPhone = phone; }
+  try { apply(await api({ type: 'camera', phone }, '', true)); lastPhone = phone; }
   catch (e) { say(e.message, true); }
 }
 async function check() {
