@@ -2,7 +2,7 @@
 
 **K**eeps **A**n **I**ntelligent **R**ecord **O**f **S**elf
 
-A personal time and expense tracker that fills in a Google Sheet for you. You tap what you are doing on a small web page, and KAIROS fills a 24-hour grid in your own spreadsheet. It also records spending (typed in, or imported from DBS bank alert emails), compares the day with your timetable, and shows monthly averages and charts.
+A personal time and expense tracker that fills in a Google Sheet for you. You tap what you are doing on a small web page, and KAIROS fills a 24-hour grid in your own spreadsheet. It also records spending (typed in, or imported from DBS bank alerts and Grab receipts in Gmail), compares the day with your timetable, and shows monthly averages and charts.
 
 It runs on your own Google account and a static page on GitHub Pages. There is no server to run, no database, no build step and nothing to install.
 
@@ -34,7 +34,7 @@ The web page and the dashboard, with made-up data.
 - **Now at a glance.** See what you are doing and for how long, what your timetable says now and next, and switch to it in one tap.
 - **Hours filled for you.** Each hour in the sheet gets the activity that took most of it.
 - **Expenses with undo.** Add an amount on the page, and take it back if it was wrong.
-- **Bank email import.** DBS alerts in Gmail become expenses (optional).
+- **Email import.** DBS alerts and Grab receipts in Gmail become expenses (optional).
 - **Plan against actual.** See your timetable next to what really happened (optional).
 - **Focus check.** Your camera can spot a phone while you are meant to be working.
 - **Works offline.** Taps and expenses wait until you have signal.
@@ -121,7 +121,7 @@ The script asks for these permissions:
 | Permission | Why the script needs it |
 |---|---|
 | Google Sheets | to read and write the tracker |
-| Gmail | to find bank alerts and label the imported ones |
+| Gmail | to find bank alerts and Grab receipts, and label the imported ones |
 | Running when you are not present | the hourly fill and the email import |
 
 It worked if the execution log says the run completed, and the spreadsheet has tabs named `TIME TRACKER` and `EXPENDATURE TRACKER` with a row for each day of the year. The spelling `EXPENDATURE` is deliberate: the script looks for exactly that name. You can delete the empty first tab.
@@ -197,9 +197,11 @@ The top of the page shows your current activity, how long it has run and when it
 
 After 12 hours without a tap, the page asks what you are doing now.
 
+While the page talks to your sheet, a line moves across the top. It opens with the last figures it knew, or grey shapes if it has none yet, and fills in the new ones when they arrive. You can keep tapping meanwhile.
+
 ### Activities
 
-Tap a button to say what you are doing now. It highlights at once and shows a spinner until the server confirms it. A correction within a minute replaces a tap that has not been sent yet. The small figure under a name is today's hours in that activity.
+Tap a button to say what you are doing now. It highlights at once and shows a spinner until the server confirms it, which takes a few seconds because Google runs the script. A correction within a minute replaces a tap that has not been sent yet. The small figure under a name is today's hours in that activity.
 
 On a computer, hold Alt and press an activity's digit to tap it. That is for Chrome and Edge on Windows. Other browsers use other keys.
 
@@ -242,6 +244,8 @@ With no signal, taps and expenses wait in the browser and are sent later with th
 - Expenses keep their date for up to 31 days. Older ones are dated the day they arrive.
 - The focus check is never queued.
 
+The page opens from the browser's own copy and fetches the newest version in the background, so an update to the page shows the second time you open it.
+
 ## Activity codes
 
 | Code | Label | Notes |
@@ -277,6 +281,16 @@ How the import behaves:
 - A failed alert is retried for up to 7 days. The first import looks back 7 days.
 - The category comes from merchant keywords, otherwise `MISCALLENEOUS` (a deliberate spelling, as with the tab name).
 - Foreign currencies are converted to SGD with `GOOGLEFINANCE`, falling back to the last known rate. The original amount is kept.
+
+### Grab receipts
+
+Grab's e-receipts in the same Gmail account are imported too. Rides go to `TRANSPORT`, GrabFood and GrabMart to `FOOD`, and shops paid with GrabPay by keyword. If you pay Grab by card, the bank alert and the receipt count once.
+
+### Payments that aren't spending
+
+A top-up of your own wallet is not spending: what you buy from the wallet is counted separately. To leave such payments out, open **Project Settings > Script Properties** in Apps Script and add `SKIP_PAYEES` with the payee names exactly as they appear in `EXPENSE LOG`, separated by commas. It works from the next import on.
+
+### What is not imported
 
 DBS sends no alerts for recurring payments such as subscriptions and bills. Add those, and cash, on the page. Don't also type in what was imported, or it counts twice.
 
@@ -366,7 +380,7 @@ It worked if `A7:A18` shows the twelve months of the year and no cell shows an e
 
 In `LOG`, base is what you tapped, override is 9 while the focus check sees a phone, and effective is the one that counts. The note `offline` marks a tap that arrived late, or whose start you moved back.
 
-The script keeps its own state under **Project Settings > Script Properties**: `STATE` (current activity), `TIMETABLE` (the chosen one), `DBS_LAST` (newest imported email) and `FX_...` (last known exchange rates). Leave those alone. Only `TOKEN` is yours to set.
+The script keeps its own state under **Project Settings > Script Properties**: `STATE` (current activity), `TIMETABLE` (the chosen one), `DBS_LAST` (newest imported email) and `FX_...` (last known exchange rates). Leave those alone. Only `TOKEN` and `SKIP_PAYEES` are yours to set.
 
 ## Customising
 
@@ -379,6 +393,7 @@ The script keeps its own state under **Project Settings > Script Properties**: `
 | The 12-hour limit | `STALE_H` in `Code.gs`. The page also says 12 hours in one of its messages |
 | Tab names | `TIME_SHEET`, `EXP_SHEET`, `LOG_SHEET`, `LEDGER_SHEET`, `DASH_SHEET` in `Code.gs` |
 | Another bank | `DBS_SENDERS` and `parseDbsAlert` in `Code.gs` |
+| Grab receipts | `GRAB_SENDER` and `parseGrabReceipt` in `Code.gs` |
 | Another currency | SGD is assumed in `parseMoney`, in `_toSgd` and in the `S$` texts in `web/index.html` |
 
 `parseDbsAlert` gets the email text and returns `{amount, currency, merchant}`, or `null` to skip it. As shipped, it reads the text after `Amount:` and `To:`. Without an `Amount:` line, it takes an amount from anywhere in the email.
@@ -436,7 +451,7 @@ Archive the deployment under **Deploy > Manage deployments**, delete the trigger
 - The URL and token together are the only key. Whoever has both can log and undo entries, choose the timetable, and read today's summary (with the words in today's timetable), the last five expenses and the timetable names. They cannot read your mailbox or the rest of the sheet.
 - Never commit the URL or the token.
 - Keep the spreadsheet and its Drive folder **Restricted**.
-- The Gmail permission that Google shows covers your whole mailbox. The script only searches for the senders in `DBS_SENDERS` and adds one label.
+- The Gmail permission that Google shows covers your whole mailbox. The script only searches for the senders in `DBS_SENDERS` and `GRAB_SENDER`, and adds one label.
 - Local storage is shared by every page under the same `github.io` address, so don't host pages you don't trust there.
 - Camera pictures stay in the browser. The detection library and model are downloaded from jsDelivr and Google when the check is first switched on.
 - Merchant text from outside can't turn into a spreadsheet formula.
@@ -453,7 +468,9 @@ Send a GET to your `/exec` URL with `token` in the query to read the current act
 | `undo`, `restore` | `id`: an expense among the last 500 |
 | `timetable` | `name`: a timetable tab, or empty for none |
 
-A successful reply has `ok`, `base`, `override`, `effective`, `label`, `legend`, `since` and `stale`. `since` is when the current activity began, in milliseconds. An `expense` reply adds `expense`, and `today=1` adds `today`. In `today`, `plan` is 48 half-hour codes and `labels` is the timetable's own words for the same half-hours. An error looks like `{"ok":false,"error":"bad code"}`. If it also has `"retry":true`, sending the same request again may work.
+Add `"today": true` to any of them to get today's summary in the reply.
+
+A successful reply has `ok`, `base`, `override`, `effective`, `label`, `legend`, `since` and `stale`. `since` is when the current activity began, in milliseconds. An `expense` reply adds `expense`, and asking for today's summary adds `today`. In `today`, `plan` is 48 half-hour codes and `labels` is the timetable's own words for the same half-hours. An error looks like `{"ok":false,"error":"bad code"}`. If it also has `"retry":true`, sending the same request again may work.
 
 ```sh
 curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
@@ -473,7 +490,7 @@ curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
 | hours or dates on the wrong day | the two time zones differ | make the spreadsheet and script time zones match |
 | bank emails not imported | wrong sender, alert threshold too high, or alerts go to another Google account | check [Bank alert emails](#bank-alert-emails), then look in **Executions** in Apps Script |
 | page shows 404 | Pages is not published yet, or the address is wrong | see [Publish the page](#8-publish-the-page) |
-| timetable missing from the list | B1 does not say `MONDAY` | fix B1 |
+| timetable missing from the list | B1 does not say `MONDAY` | fix B1 and wait 10 minutes |
 | `setupYear` run by mistake | the data was moved | it is in the `<tab> <year>` copies. **File > Version history** can restore the whole spreadsheet |
 
 ## Limits
@@ -491,7 +508,7 @@ curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
 ```text
 apps-script/Code.gs       the whole backend, pasted into Apps Script
 web/index.html            the whole web page
-web/sw.js                 opens the page offline and handles notification clicks
+web/sw.js                 opens the page at once, also offline, and handles notification clicks
 web/manifest.webmanifest  lets the page be installed like an app
 web/icon.png              the app icon
 docs/                     the dashboard formulas and the pictures in this README
