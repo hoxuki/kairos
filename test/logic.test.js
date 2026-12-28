@@ -67,6 +67,16 @@ assert.strictEqual(d.amount, 12.5);
 d = parseDbsAlert('Your limit is SGD500.00.\nAmount: USD20.00\nTo: STEAM\n'); // the Amount line beats other figures
 assert.strictEqual(d.amount, 20); assert.strictEqual(d.currency, 'USD');
 assert.strictEqual(parseDbsAlert('Your OTP is 123456'), null);
+// Grab receipts
+const grab = (html, subject = 'Your Grab E-Receipt') => { const g = m.exports.parseGrabReceipt(subject, html); return g && [g.amount, g.currency, g.merchant, categorize(g.merchant)]; };
+const page = (...l) => '<style>p { color: red }</style>' + l.map(x => '<p>' + x + '</p>').join('');
+same(grab(page('Hope you enjoyed your ride!', 'Fare', 'S$14.00', 'Subtotal', 'S$14.00', 'Total Paid', 'S$ 12.50', 'GrabFood: order now')), [12.5, 'SGD', 'Grab ride', 'TRANSPORT']);
+same(grab('<table><tr><td>TOTAL</td><td><span>SGD</span><span>&nbsp;1,234.50</span></td></tr></table>'), [1234.5, 'SGD', 'Grab ride', 'TRANSPORT']);
+same(grab(page('Hope you enjoyed your food!', 'Total', 'S$9.90', 'Try a ride')), [9.9, 'SGD', 'GrabFood', 'FOOD']);
+same(grab(page('GrabMart', 'Total', 'RM 11.33')), [11.33, 'MYR', 'GrabMart', 'FOOD']);
+same(grab(page('Order amount', 'S$10.00', 'Total', 'S$8.00', 'Payment to', 'Tom &amp; Co'), "You've made a payment to Tom & Co"), [8, 'SGD', 'Tom & Co', 'MISCALLENEOUS']);
+same(grab(page('Payable amount', 'S$24.50', 'Current payment', 'S$0.00', 'Ordered from', 'Shop'), 'Your postpaid payment to Shop is successful'), [24.5, 'SGD', 'Shop', 'MISCALLENEOUS']);
+[[page('Total Paid', 'S$0.00')], [page('Fare', 'S$5.00')], [page('GrabPay top up', 'Total', 'S$50.00')], [page('Total', 'S$5.00'), 'Ride more, save more'], [undefined]].forEach(a => assert.strictEqual(grab(...a), null));
 // categories match at the start of a word
 [['GrabFood', 'FOOD'], ['GRAB*A-7XYZ', 'TRANSPORT'], ['BUS/MRT 12345', 'TRANSPORT'], ['Ah Hock Seafood', 'FOOD'],
  ['FAIRPRICE FINEST', 'FOOD'], ['Venus Beauty', 'MISCALLENEOUS'], ['Facebook Ads', 'MISCALLENEOUS'], ['Booking.com', 'MISCALLENEOUS'],

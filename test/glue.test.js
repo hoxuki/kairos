@@ -88,7 +88,7 @@ function world() {
       getUserLabelByName: () => ({}), createLabel: () => ({}),
       search: () => w.emails.filter(e => !labelled.has(e.id)).map(e => ({
         addLabel: () => labelled.add(e.id),
-        getMessages: () => [{ getId: () => e.id, getDate: () => new Clock(e.t), getPlainBody: () => e.body, getSubject: () => e.id }],
+        getMessages: () => [{ getId: () => e.id, getDate: () => new Clock(e.t), getPlainBody: () => e.body, getBody: () => e.body, getFrom: () => 'X <' + (e.from || 'paylah.alert@dbs.com') + '>', getSubject: () => e.subject || e.id }],
       })),
     },
   };
@@ -182,6 +182,20 @@ assert.deepStrictEqual(w.statuses(), ['failed']);
 w.exp.set(w.row(), 1, new w.Clock());
 w.gs.importDbsEmails(); w.gs.importDbsEmails();
 assert.deepStrictEqual(w.statuses(), ['ok']); assert.strictEqual(w.food(), 5);
+
+// Grab receipts are imported; a card alert for the same ride counts once, whichever comes first; listed payees are skipped by exact name
+w = world();
+w.props.set('SKIP_PAYEES', 'zQ, My Wallet');
+const ride = (id, amount) => w.emails.push({ id, t: w.Clock.t, from: 'no-reply@grab.com', subject: 'Your Grab E-Receipt', body: '<p>Total Paid</p><p>S$' + amount + '</p>' });
+const next = f => { w.Clock.t += 20 * MIN; f(); w.gs.importDbsEmails(); };
+next(() => ride('g1', '12.50')); next(() => w.mail('c1', 'SGD12.50', 'GRAB*A-1'));
+next(() => w.mail('c2', 'SGD8.00', 'GRAB*A-2')); next(() => ride('g2', '8.00'));
+next(() => w.mail('c3', 'SGD12.50', 'kopi')); // same amount, another payee
+next(() => { w.mail('s1', 'SGD50.00', 'ZQ'); w.mail('s2', 'SGD5.00', 'my wallet'); w.mail('s3', 'SGD3.00', 'zQ Tan'); });
+assert.deepStrictEqual([2, 3, 7].map(c => w.exp.get(w.row(), c)), [12.5, 20.5, 3]);
+assert.strictEqual(w.exp.get(w.row(), 9), 'Grab ride; GRAB*A-2; kopi; zQ Tan');
+w.Clock.t += 24 * H; w.gs.importDbsEmails(); next(() => ride('g3', '8.00')); // the next day it is a new ride
+assert.strictEqual(w.exp.get(w.row(), 3), 8);
 
 // a typed hour survives writeDay; clearing it hands it back
 w = world();
@@ -294,6 +308,18 @@ assert.deepStrictEqual([today.match, today.efficiency, today.spent, today.hours[
 assert.deepStrictEqual([today.expenses[0].id, today.expenses[0].status, today.expenses[0].time], ['k', 'ok', w.Clock.t]);
 assert.strictEqual(w.gs.doGet({ parameter: { token: 'k' } }).today, undefined);
 assert.strictEqual(w.gs.doGet({ parameter: { token: 'k' } }).legend.length, 10);
+// a change can bring the summary back with it, and still counts as saved when the summary fails
+assert.deepStrictEqual(w.post({ type: 'undo', id: 'k', today: true }).today, w.today());
+assert.deepStrictEqual([w.today().spent, w.today().expenses[0].status], [0, 'undone']);
+assert.strictEqual(w.post({ type: 'set', code: 2 }).today, undefined);
+const planOf = w.gs._cachedPlan; w.gs._cachedPlan = () => { throw new Error('no plan'); };
+let kept = w.post({ type: 'restore', id: 'k', today: true }); w.gs._cachedPlan = planOf;
+assert.deepStrictEqual([kept.ok, kept.today, w.today().spent], [true, undefined, 3]);
+// the list of timetables follows a new tab, and the newest expense comes first even if it was imported before an older one
+w.add('Break').set(1, 2, 'Monday');
+assert.deepStrictEqual(w.today().timetables, ['Term', 'Break']);
+w.post({ type: 'expense', amount: 1, merchant: 'bus', id: 'older', t: w.Clock.t - 5 * H });
+assert.deepStrictEqual(Array.from(w.today().expenses, x => x.id), ['k', 'older']);
 
 // setupYear imports pending mail, archives before clearing, and never overwrites an archive
 w = world();

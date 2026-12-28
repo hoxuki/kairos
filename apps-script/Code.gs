@@ -5,7 +5,7 @@ var STALE_H = 12; // an activity with no update for this long stops filling hour
 var CATEGORIES = ['FOOD', 'TRANSPORT', 'EDUCATION', 'HEALTH', 'SHOPPING', 'MISCALLENEOUS'];
 var EXPENSE_COL = { FOOD: 2, TRANSPORT: 3, EDUCATION: 4, HEALTH: 5, SHOPPING: 6, MISCALLENEOUS: 7 };
 var EXPENSE_KEYWORDS = [ // matched at the start of a word; first match wins
-  [['grabfood', 'seafood', 'fairprice', 'cold storage', 'sheng siong', 'mcdonald', 'kopi', 'food', 'restaurant', 'cafe', 'foodpanda', 'deliveroo',
+  [['grabfood', 'grabmart', 'seafood', 'fairprice', 'cold storage', 'sheng siong', 'mcdonald', 'kopi', 'food', 'restaurant', 'cafe', 'foodpanda', 'deliveroo',
     'cake', 'juice', 'beverage', 'bakery', 'coffee', 'noodle', 'chicken', 'rice', 'cuisine', 'snack', 'mr bean'], 'FOOD'],
   [['grab', 'gojek', 'transitlink', 'simplygo', 'comfort', 'bus/mrt'], 'TRANSPORT'],
   [['guardian', 'watsons', 'clinic', 'gym', 'hyrox'], 'HEALTH'],
@@ -22,6 +22,7 @@ var TIME_SHEET = 'TIME TRACKER', EXP_SHEET = 'EXPENDATURE TRACKER', LOG_SHEET = 
 var LEDGER_SHEET = 'EXPENSE LOG'; // created automatically
 var DASH_SHEET = 'DASHBOARD'; // optional; formulas only
 var DBS_SENDERS = ['ibanking.alert@dbs.com', 'paylah.alert@dbs.com']; // check the From: address of a DBS alert in your inbox and fix if different
+var GRAB_SENDER = 'no-reply@grab.com'; // e-receipts
 var DBS_LABEL = 'kairos-logged';
 var FOREIGN = 'USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY|HKD|TWD|KRW|THB|MYR|IDR|PHP|VND|INR';
 var SIGNS = { 'US$': 'USD', 'A$': 'AUD', 'HK$': 'HKD', 'NT$': 'TWD', '\u20AC': 'EUR', '\u00A3': 'GBP' };
@@ -67,6 +68,22 @@ function parseDbsAlert(body) {
   if (!p || !(p.amount > 0)) return null;
   var m = body.match(/To:[ \t]*(.*)/);
   p.merchant = m ? m[1].trim().slice(0, 80) : '';
+  return p;
+}
+
+// Grab e-receipt (HTML) -> {amount, currency, merchant}, else null (another kind of email, a top-up or a free ride).
+function parseGrabReceipt(subject, html) {
+  if (!/e-?receipt|made a payment to|postpaid payment to|fee paid off/i.test(subject)) return null;
+  var text = String(html || '').replace(/<!--[\s\S]*?-->|<(style|script|title)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, '\n')
+    .replace(/&nbsp;|&#160;/g, ' ').replace(/&#(\d+);/g, function (_, n) { return String.fromCharCode(n); }).replace(/&amp;/g, '&');
+  var lines = text.split('\n').map(function (l) { return l.trim(); }).filter(String), top = lines.slice(0, 15).join('\n');
+  if (/top[ -]?up|refund/i.test(top)) return null;
+  // the labelled total, not the fare or a discount; PayLater shows the price as "Payable amount"
+  var m = lines.join('\n').match(/^(?:total|total paid|amount paid|you paid|payable amount):?\s+((?:S\$|SGD|RM|MYR|THB)\s*\d[\d,]*(?:\.\d+)?)$/im);
+  var p = m && parseMoney(m[1].replace(/\s/g, '').replace(/^RM/i, 'MYR'));
+  if (!p || !(p.amount > 0)) return null;
+  var shop = lines.indexOf('Payment to') + 1 || lines.indexOf('Ordered from') + 1;
+  p.merchant = shop && lines[shop] ? lines[shop].slice(0, 80) : /^grabmart$/im.test(top) ? 'GrabMart' : /^grabfood$|enjoyed your food|great meal/im.test(top) ? 'GrabFood' : 'Grab ride';
   return p;
 }
 
@@ -174,6 +191,9 @@ function doPost(e) {
     locked = true;
     var res = _handle(d);
     SpreadsheetApp.flush(); // so a failed write is reported here, and the next request sees this one
+    lock.releaseLock(); locked = false;
+    // saves the page a second request; the change is stored by now, so a failure here must not look like a failed save
+    if (res.ok && d.today === true) try { res.today = _today(_props().getProperty('TIMETABLE') || ''); } catch (x) { console.error(x); }
     return _out(res);
   } catch (x) {
     return _out(_retry(x));
@@ -346,11 +366,22 @@ function _record(e) {
   return x;
 }
 
+// Paying Grab by card gives a bank alert and a receipt: true if the other one of the two is already counted.
+function _twin(p, t, source) {
+  return p.currency === 'SGD' && _ledgerRows(500).some(function (r) {
+    return r.status === 'ok' && r.source === (source === 'grab' ? 'dbs' : 'grab') && r.amount === _round(p.amount) && Math.abs(r.t - t) < 86400000 &&
+      /^grab/i.test(source === 'grab' ? r.merchant : p.merchant);
+  });
+}
+
+// bank alerts and Grab receipts
 function importDbsEmails() {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    var query = 'from:(' + DBS_SENDERS.join(' OR ') + ') -label:' + DBS_LABEL + ' newer_than:7d';
+    var query = '(from:(' + DBS_SENDERS.join(' OR ') + ') OR (from:' + GRAB_SENDER + ' subject:(receipt OR payment OR fee))) -label:' + DBS_LABEL + ' newer_than:7d';
+    // payees that aren't spending, such as your own wallet: exact names, separated by commas
+    var skip = String(_props().getProperty('SKIP_PAYEES') || '').toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(String);
     var label = GmailApp.getUserLabelByName(DBS_LABEL) || GmailApp.createLabel(DBS_LABEL);
     // alerts share a subject so Gmail threads them: a new alert re-surfaces an already-labelled thread, hence the DBS_LAST watermark
     var last = Number(_props().getProperty('DBS_LAST')) || 0, todo = [], failedThreads = [], mark = last, firstFail = Infinity;
@@ -363,10 +394,12 @@ function importDbsEmails() {
     });
     todo.sort(function (a, b) { return a.t - b.t; }).forEach(function (m) {
       try {
-        var p = parseDbsAlert(m.msg.getPlainBody());
+        var source = m.msg.getFrom().indexOf(GRAB_SENDER) >= 0 ? 'grab' : 'dbs';
+        var p = source === 'grab' ? parseGrabReceipt(m.msg.getSubject(), m.msg.getBody()) : parseDbsAlert(m.msg.getPlainBody());
         if (!p) console.log('unparsed: ' + m.msg.getSubject());
+        else if (skip.indexOf(p.merchant.toLowerCase()) >= 0 || _twin(p, m.t, source)) console.log('skipped: ' + m.msg.getSubject());
         else {
-          _record({ id: 'gmail:' + m.msg.getId(), t: m.t, money: p, category: _categorize(p.merchant), merchant: p.merchant || 'DBS', source: 'dbs' });
+          _record({ id: 'gmail:' + m.msg.getId(), t: m.t, money: p, category: _categorize(p.merchant), merchant: p.merchant || 'DBS', source: source });
           SpreadsheetApp.flush();
         }
         mark = m.t;
@@ -427,10 +460,14 @@ function _fill(since, extra) {
 function tick() { _fill(Date.now() - 86400000); }
 
 // ---------- timetable and today ----------
+// remembered for 10 minutes while the tabs stay the same: looking into every tab is slow
 function _timetables() {
-  var own = [TIME_SHEET, EXP_SHEET, LOG_SHEET, LEDGER_SHEET, DASH_SHEET];
-  return _ss().getSheets().filter(function (sh) { return own.indexOf(sh.getName()) < 0 && String(sh.getRange('B1').getDisplayValue()).trim().toUpperCase() === 'MONDAY'; })
-    .map(function (sh) { return sh.getName(); });
+  var own = [TIME_SHEET, EXP_SHEET, LOG_SHEET, LEDGER_SHEET, DASH_SHEET], cache = CacheService.getScriptCache();
+  var tabs = _ss().getSheets(), all = tabs.map(function (sh) { return sh.getName(); }), hit = JSON.parse(cache.get('TABS') || '{}');
+  if (String(hit.all) === String(all)) return hit.names;
+  var names = all.filter(function (n, i) { return own.indexOf(n) < 0 && String(tabs[i].getRange('B1').getDisplayValue()).trim().toUpperCase() === 'MONDAY'; });
+  cache.put('TABS', JSON.stringify({ all: all, names: names }), 600);
+  return names;
 }
 
 // _plan, remembered for 10 minutes: reading a tab's merged cells is slow and timetables rarely change
@@ -466,7 +503,7 @@ function _today(name) {
   var plan = (name && _cachedPlan(name, dow)) || { codes: null, labels: null }, sum = daySummary(hours, plan.codes);
   var spent = exp ? exp.values.slice(1).reduce(function (a, v) { return a + (Number(v) || 0); }, 0) : 0;
   return { hours: hours, efficiency: sum.efficiency, match: sum.match, spent: _round(spent), plan: plan.codes, labels: plan.labels, timetables: names, timetable: name,
-    expenses: _ledgerRows(5).reverse().map(function (r) {
+    expenses: _ledgerRows(100).sort(function (a, b) { return b.t - a.t; }).slice(0, 5).map(function (r) { // emails can arrive late, so not by row
       return { id: r.id, time: r.t, amount: r.amount, category: r.category, merchant: r.merchant, status: r.status, original: r.original };
     }) };
 }
@@ -541,5 +578,5 @@ function setupYear(year) {
   } finally { lock.releaseLock(); }
 }
 
-if (typeof module !== 'undefined') module.exports = { applyEvent: applyEvent, hourCodes: hourCodes, parseMoney: parseMoney, parseDbsAlert: parseDbsAlert,
+if (typeof module !== 'undefined') module.exports = { applyEvent: applyEvent, hourCodes: hourCodes, parseMoney: parseMoney, parseDbsAlert: parseDbsAlert, parseGrabReceipt: parseGrabReceipt,
   categorize: _categorize, eventTime: eventTime, planCode: planCode, planDay: planDay, daySummary: daySummary, LEGEND: LEGEND };
