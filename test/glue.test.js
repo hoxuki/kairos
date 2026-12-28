@@ -233,6 +233,21 @@ w = world();
 w.post({ type: 'set', code: 8, t: w.Clock.t - 47 * H });
 assert.strictEqual(w.hour(20, new w.Clock(2027, 2, 8)), 8);
 
+// since: when the current activity began. "Started earlier" moves it back and fills those hours; the activity stays
+w = world();
+const noon = w.Clock.t, since = () => w.gs.doGet({ parameter: { token: 'k' } }).since;
+w.post({ type: 'set', code: 7, t: noon - 3 * H }); w.post({ type: 'set', code: 3 });
+assert.strictEqual(since(), noon);
+w.Clock.t += 20 * MIN; w.post({ type: 'set', code: 3 }); // the same activity again
+assert.strictEqual(since(), noon);
+assert.strictEqual(w.hour(11), 7);
+r = w.post({ type: 'set', code: 3, t: noon - 60 * MIN });
+assert.deepStrictEqual([r.since, since(), r.effective, w.hour(10), w.hour(11)], [noon - 60 * MIN, noon - 60 * MIN, 3, 7, 3]);
+w.post({ type: 'set', code: 7, t: noon - 90 * MIN }); // an older tap of something else is history only
+assert.deepStrictEqual([since(), JSON.parse(w.props.get('STATE')).base], [noon - 60 * MIN, 3]);
+w.props.set('STATE', JSON.stringify({ base: 7, baseT: noon, override: null })); // saved by an older version
+assert.strictEqual(since(), noon);
+
 // an expense queued yesterday lands on yesterday
 w = world();
 w.post({ type: 'expense', amount: 2, category: 'FOOD', id: 'y', t: w.Clock.t - 24 * H });
@@ -274,6 +289,7 @@ w.post({ type: 'expense', amount: 3, merchant: 'kopi', id: 'k' });
 let today = w.today();
 assert.deepStrictEqual(today.timetables, ['Term']);
 assert.deepStrictEqual(today.plan.slice(17, 23), [0, 2, 2, 2, 2, 0]);
+assert.deepStrictEqual(Array.from(today.labels.slice(17, 23)), ['', 'Study', 'Study', 'Study', 'Study', '']);
 assert.deepStrictEqual([today.match, today.efficiency, today.spent, today.hours[9], today.hours[13]], [2 / 3, 1, 3, 2, null]); // 11:00 studied, 11:00 is not in the plan
 assert.deepStrictEqual([today.expenses[0].id, today.expenses[0].status, today.expenses[0].time], ['k', 'ok', w.Clock.t]);
 assert.strictEqual(w.gs.doGet({ parameter: { token: 'k' } }).today, undefined);

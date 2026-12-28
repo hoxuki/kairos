@@ -35,6 +35,10 @@ assert.strictEqual(eff(applyEvent(st(8), { type: 'camera', phone: true })), 8);
 s = applyEvent(s, { type: 'set', code: 3, t: 5 });
 assert.strictEqual(eff(s), 3); assert.strictEqual(s.baseT, 5);
 assert.strictEqual(applyEvent(s, { type: 'camera', phone: true }).baseT, 5);
+// `since` is when the activity began: the same one tapped again keeps it, another one or a stale one starts anew
+assert.strictEqual(s.since, 5);
+const again = (code, t) => applyEvent(s, { type: 'set', code, t }).since;
+assert.deepStrictEqual([again(3, H), again(4, H), again(3, 13 * H)], [5, H, 13 * H]);
 const same = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b); // vm objects have foreign prototypes
 const { parseMoney, parseDbsAlert, categorize, eventTime, planCode, planDay, daySummary } = m.exports;
 // money

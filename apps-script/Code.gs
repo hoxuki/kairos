@@ -38,8 +38,10 @@ function eventTime(t, now, maxAge) { return typeof t === 'number' && isFinite(t)
 // ponytail: person-absent is ignored (only phone-in-frame counts); add if away-from-desk should matter.
 function applyEvent(state, ev) {
   var s = Object.assign({}, state, { override: null });
-  if (ev.type === 'set') { s.base = ev.code; s.baseT = ev.t; }
-  else if (ev.phone && FOCUS.indexOf(s.base) >= 0) s.override = 9;
+  if (ev.type === 'set') {
+    if (ev.code !== s.base || !(ev.t - s.baseT < STALE_H * 3600000)) s.since = ev.t; // tapping the same activity again keeps its start
+    s.base = ev.code; s.baseT = ev.t;
+  } else if (ev.phone && FOCUS.indexOf(s.base) >= 0) s.override = 9;
   return s;
 }
 
@@ -104,13 +106,13 @@ function _slot(t) {
   return h < 24 ? h * 2 + (Number(m[2]) >= 30 ? 1 : 0) : -1;
 }
 
-// times + labels of one timetable column -> 48 half-hour codes; times outside the listed rows are sleep
-function planDay(times, labels) {
-  var out = [];
-  for (var i = 0; i < 48; i++) out.push(0);
-  times.forEach(function (t, i) { if (_slot(t) >= 0) out[_slot(t)] = planCode(labels[i]); });
+// one timetable column spread over the 48 half-hours of a day; `rest` fills the times it doesn't list
+function _halfHours(times, values, rest) {
+  var out = new Array(48).fill(rest);
+  times.forEach(function (t, i) { if (_slot(t) >= 0) out[_slot(t)] = values[i]; });
   return out;
 }
+function planDay(times, labels) { return _halfHours(times, labels.map(planCode), 0); } // unlisted times are sleep
 
 function daySummary(hours, plan) {
   var filled = 0, waking = 0, good = 0, hit = 0;
@@ -145,7 +147,8 @@ function _str(v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; }
 function _out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function _view(s) {
   var e = _eff(s);
-  return { ok: true, base: s.base, override: s.override, effective: e, label: LEGEND[e], legend: LEGEND, stale: !(Date.now() - s.baseT < STALE_H * 3600000) };
+  return { ok: true, base: s.base, override: s.override, effective: e, label: LEGEND[e], legend: LEGEND, since: s.since || s.baseT,
+    stale: !(Date.now() - s.baseT < STALE_H * 3600000) };
 }
 function _authed(t) { var k = _props().getProperty('TOKEN'); return !!k && t === k; }
 function _retry(x) { console.error(x); return { ok: false, error: String((x && x.message) || x), retry: true }; }
@@ -218,6 +221,8 @@ function _handle(d) {
     if (ev.t < (s.baseT || 0)) { // something newer was chosen since: history only
       _fill(ev.t, [{ t: ev.t, code: ev.code }]);
       _log({ base: ev.code, override: null }, 'set', 'offline', ev.t);
+      // "started earlier" on the page. ponytail: another activity in between is not looked for; read LOG back if that ever matters.
+      if (ev.code === s.base && ev.t < (s.since || s.baseT)) { SpreadsheetApp.flush(); s.since = ev.t; _save(s); }
       return _view(s);
     }
     _fill(ev.t, [{ t: ev.t, code: ev.code }, { t: now, code: ev.code }]);
@@ -430,14 +435,14 @@ function _timetables() {
 
 // _plan, remembered for 10 minutes: reading a tab's merged cells is slow and timetables rarely change
 function _cachedPlan(name, dow) {
-  var cache = CacheService.getScriptCache(), key = 'PLAN_' + dow + '_' + name, hit = cache.get(key);
+  var cache = CacheService.getScriptCache(), key = 'PLAN2_' + dow + '_' + name, hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   var plan = _plan(name, dow);
   cache.put(key, JSON.stringify(plan), 600);
   return plan;
 }
 
-// 48 half-hour codes for weekday `dow` (0 = Monday) of a timetable tab
+// weekday `dow` (0 = Monday) of a timetable tab in half-hours -> {codes, labels}, or null
 function _plan(name, dow) {
   var sh = _sheet(name), range = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), 8), cells = range.getDisplayValues();
   range.getMergedRanges().forEach(function (m) {
@@ -447,7 +452,7 @@ function _plan(name, dow) {
   });
   var times = [], labels = [];
   for (var i = 1; i < cells.length && _slot(cells[i][0]) >= 0; i++) { times.push(cells[i][0]); labels.push(cells[i][1 + dow]); }
-  return times.length ? planDay(times, labels) : null;
+  return times.length ? { codes: planDay(times, labels), labels: _halfHours(times, labels, '') } : null;
 }
 
 function _today(name) {
@@ -458,9 +463,9 @@ function _today(name) {
   var names = _timetables();
   if (names.indexOf(name) < 0) name = '';
   var dow = (new Date(Utilities.formatDate(now, _tz(), 'yyyy-MM-dd') + 'T00:00:00Z').getUTCDay() + 6) % 7;
-  var plan = name ? _cachedPlan(name, dow) : null, sum = daySummary(hours, plan);
+  var plan = (name && _cachedPlan(name, dow)) || { codes: null, labels: null }, sum = daySummary(hours, plan.codes);
   var spent = exp ? exp.values.slice(1).reduce(function (a, v) { return a + (Number(v) || 0); }, 0) : 0;
-  return { hours: hours, efficiency: sum.efficiency, match: sum.match, spent: _round(spent), plan: plan, timetables: names, timetable: name,
+  return { hours: hours, efficiency: sum.efficiency, match: sum.match, spent: _round(spent), plan: plan.codes, labels: plan.labels, timetables: names, timetable: name,
     expenses: _ledgerRows(5).reverse().map(function (r) {
       return { id: r.id, time: r.t, amount: r.amount, category: r.category, merchant: r.merchant, status: r.status, original: r.original };
     }) };
