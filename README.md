@@ -232,9 +232,9 @@ The page shows today's total in S$ and the last five expenses, each with **Undo*
 
 ### Focus check
 
-Tick **Focus check (camera)** and allow the camera. Once a minute the page looks for a phone in the picture. This happens in the browser itself. No picture leaves your device, only yes or no.
+Tick **Focus check (camera)** and allow the camera. About every five seconds the page looks for a phone in the picture and shows the result below it. This happens in the browser itself. No picture leaves your device, only yes or no.
 
-While your activity is 1, 2 or 3, a visible phone counts the time as Wasted until it is gone. Tick **Drift alerts** to get a banner and, if the browser allows it, a notification. The page must stay open, though it can be in the background. Tick the camera box again after reloading the page.
+While your activity is 1, 2 or 3, a visible phone counts the time as Wasted until it is gone. Two checks have to see the phone, so that usually takes about 15 seconds. It ends within half a minute after the phone is gone. Tick **Drift alerts** to get a banner and, if the browser allows it, a notification. The page must stay open, though it can be in the background. If the computer sleeps or the camera is unplugged, the check goes on once the camera is back. Tick the camera box again after reloading the page.
 
 ### Offline
 
@@ -489,6 +489,8 @@ curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
 | an expense stays `failed` in `EXPENSE LOG` | it is not counted yet: its date row is missing, or there was no exchange rate | it is retried by itself, by the import for up to 7 days and by the page until it goes through |
 | hours or dates on the wrong day | the two time zones differ | make the spreadsheet and script time zones match |
 | bank emails not imported | wrong sender, alert threshold too high, or alerts go to another Google account | check [Bank alert emails](#bank-alert-emails), then look in **Executions** in Apps Script |
+| the focus check misses a phone | the activity isn't 1, 2 or 3, or the phone is hard to see | read the line below the camera picture. If it says `no phone`, bring the phone closer or add light |
+| the focus check stays on `Looking for a phone...` for a minute or more | the browser works without the graphics chip | turn on graphics acceleration in the browser's system settings |
 | page shows 404 | Pages is not published yet, or the address is wrong | see [Publish the page](#8-publish-the-page) |
 | timetable missing from the list | B1 does not say `MONDAY` | fix B1 and wait 10 minutes |
 | `setupYear` run by mistake | the data was moved | it is in the `<tab> <year>` copies. **File > Version history** can restore the whole spreadsheet |
@@ -501,6 +503,7 @@ curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
 - SGD only.
 - Undo reaches the last 500 expenses.
 - The page can't see which apps you use, only a phone in the picture. Leaving the desk isn't noticed.
+- The focus check can miss a phone that is dark, far away or mostly hidden by a hand. It can also take a similar object, such as a microphone or a game controller, for a phone.
 - Google gives scheduled scripts on free accounts 90 minutes of running time a day.
 
 ## Development
