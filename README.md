@@ -54,7 +54,9 @@ flowchart LR
 - Every change of activity, whether from a tap or the focus check, is a row in the `LOG` tab.
 - Each hour gets the code with the most minutes in it.
 - The script refills yesterday and today every hour, so hours fill in without further taps.
-- An activity with no tap for 12 hours stops filling hours, and they stay blank. Tapping it again renews it.
+- All your devices share one current activity. The last tap wins, and a page that is open on another device shows it within a minute.
+- An activity runs on until the next tap. With no tap for 12 hours it stops filling hours, and they stay blank. Tapping it again renews it.
+- Two forgotten taps are [put in for you](#when-you-forget-to-tap): starting School/Work and going to sleep.
 - A value you type into an hour cell wins. The cell gets a `manual` note and is left alone until you clear it.
 
 ## Setup
@@ -261,7 +263,7 @@ The page opens from the browser's own copy and fetches the newest version in the
 | 8 | Rest | intentional leisure, holiday/travel |
 | 9 | Wasted | unplanned scrolling/procrastination |
 
-Some meanings are fixed in the code: 0 is sleep, 1-3 are focus work, 1-4 count as productive, 7 is what **I'm awake** logs, and 9 is what the focus check sets.
+Some meanings are fixed in the code: 0 is sleep, 1 is what a timetable can start, 1-3 are focus work, 1-4 count as productive, 7 is what **I'm awake** logs, and 9 is what the focus check sets.
 
 ## Bank alert emails
 
@@ -329,6 +331,17 @@ Choose the timetable on the page under **Today**. The **Plan:** line and **Plan 
 
 It worked if your timetable is in the list and a **Plan** strip appears when you choose it.
 
+### When you forget to tap
+
+KAIROS puts in two taps for you, within the hour:
+
+- **School/Work** from the time your timetable starts it, if you haven't tapped since. It lasts until your next tap.
+- **Sleep** from midnight, if you didn't tap anything between midnight and 5 am. This works without a timetable too. It is left out if your timetable has something else on at midnight.
+
+Nothing else is logged for you, so study or projects only count when you tap them.
+
+On a day off, choose another timetable or **No timetable**. Otherwise School/Work is logged that day too.
+
 ## Dashboard
 
 This part is optional and uses formulas only. It shows:
@@ -378,7 +391,7 @@ It worked if `A7:A18` shows the twelve months of the year and no cell shows an e
 
 `LOG` and `EXPENSE LOG` create themselves on first use. Don't rename the tabs or move the columns unless you change the constants at the top of `Code.gs`. The dashboard formulas use the tab names too.
 
-In `LOG`, base is what you tapped, override is 9 while the focus check sees a phone, and effective is the one that counts. The note `offline` marks a tap that arrived late, or whose start you moved back.
+In `LOG`, base is what you tapped, override is 9 while the focus check sees a phone, and effective is the one that counts. The note `offline` marks a tap that arrived late, or whose start you moved back. The note `auto` marks one that KAIROS put in for you.
 
 The script keeps its own state under **Project Settings > Script Properties**: `STATE` (current activity), `TIMETABLE` (the chosen one), `DBS_LAST` (newest imported email) and `FX_...` (last known exchange rates). Leave those alone. Only `TOKEN` and `SKIP_PAYEES` are yours to set.
 
@@ -391,6 +404,7 @@ The script keeps its own state under **Project Settings > Script Properties**: `
 | Expense keywords | `EXPENSE_KEYWORDS` in `Code.gs` |
 | Timetable words | `PLAN_WORDS` in `Code.gs` |
 | The 12-hour limit | `STALE_H` in `Code.gs`. The page also says 12 hours in one of its messages |
+| The hour by which a night without a tap counts as Sleep | `NIGHT_END` in `Code.gs` |
 | Tab names | `TIME_SHEET`, `EXP_SHEET`, `LOG_SHEET`, `LEDGER_SHEET`, `DASH_SHEET` in `Code.gs` |
 | Another bank | `DBS_SENDERS` and `parseDbsAlert` in `Code.gs` |
 | Grab receipts | `GRAB_SENDER` and `parseGrabReceipt` in `Code.gs` |
@@ -492,6 +506,7 @@ curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
 | the focus check misses a phone | the activity isn't 1, 2 or 3, or the phone is hard to see | read the line below the camera picture. If it says `no phone`, bring the phone closer or add light |
 | the focus check stays on `Looking for a phone...` for a minute or more | the browser works without the graphics chip | turn on graphics acceleration in the browser's system settings |
 | page shows 404 | Pages is not published yet, or the address is wrong | see [Publish the page](#8-publish-the-page) |
+| School/Work is logged on a day off | the chosen timetable has it on that day | choose another timetable, and correct the hours in `TIME TRACKER` |
 | timetable missing from the list | B1 does not say `MONDAY` | fix B1 and wait 10 minutes |
 | `setupYear` run by mistake | the data was moved | it is in the `<tab> <year>` copies. **File > Version history** can restore the whole spreadsheet |
 
@@ -502,6 +517,7 @@ curl -L "$KAIROS_URL" -H 'Content-Type: text/plain' \
 - Days are assumed to have 24 hours, so daylight-saving days are off by an hour.
 - SGD only.
 - Undo reaches the last 500 expenses.
+- Other forgotten taps can't be guessed: the last activity runs on until the next tap, for up to 12 hours.
 - The page can't see which apps you use, only a phone in the picture. Leaving the desk isn't noticed.
 - The focus check can miss a phone that is dark, far away or mostly hidden by a hand. It can also take a similar object, such as a microphone or a game controller, for a phone.
 - Google gives scheduled scripts on free accounts 90 minutes of running time a day.
