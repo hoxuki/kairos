@@ -95,6 +95,19 @@ let p = planDay(['06:00', '06:30', '07:00'], ['Wash', '', 'Gym']);
 assert.strictEqual(p.length, 48);
 same(p.slice(11, 16), [0, 7, null, 4, 0]);
 assert.strictEqual(planDay(['11:30 PM', '12:00 AM'], ['Study', 'Study'])[0], 2); // past midnight
+// forgotten taps: [the last code and when, the time now] -> [the code put in and since when]. Hours from today's midnight
+const work = Array.from({ length: 48 }, (_, i) => i >= 18 && i < 24 || i >= 26 && i < 36 ? 1 : i >= 24 && i < 26 ? 7 : 0); // 9-12 and 13-18
+const missed = (code, t, now, codes = work) => { const e = m.exports.missedTap([{ code, t: D + t * H }], codes, D, D + now * H); return e && [e.code, (e.t - D) / H]; };
+same(missed(4, 8.5, 9.3), [1, 9]);
+same(missed(4, 8.5, 19), [1, 9]);
+same(missed(7, 12.1, 13.3), [1, 13]); // back from lunch
+same(missed(3, -1.5, 5.3), [0, 0]);
+same(missed(9, -1.5, 5.3, null), [0, 0]); // no timetable, and a phone was last seen
+[[4, 8.5, 8.9], [7, 9.1, 12.9], [1, 8.8, 14], [4, 8.5, 9.3, null], // not yet, tapped since, already on it, no timetable
+  [3, -1.5, 4.9], [3, .5, 5.3], [0, -1.5, 5.3], [3, -12.5, 9.3], [1, -1, 5.3, work.map(() => 1)]] // still up?, tapped since, asleep, ran out before, night shift
+  .forEach(a => assert.strictEqual(missed(...a), null, a.slice(0, 3).join()));
+assert.strictEqual(m.exports.missedTap([], work, D, D + 10 * H), null);
+same(m.exports.missedTap([{ code: 3, t: D - H }, { code: 7, t: D + 5.1 * H }], work, D, D + 5.3 * H), { type: 'set', code: 0, t: D }); // up before the timer ran
 // day summary
 const hours = [0, 2, 2, 9, 7].concat(Array(19).fill(null));
 const plan = Array(48).fill(null); plan[0] = 0; plan[3] = 2; plan[4] = 1; plan[6] = 2;

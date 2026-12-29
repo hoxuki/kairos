@@ -2,6 +2,7 @@
 var LEGEND = ['Sleep', 'School/Work', 'Study/Learning','Projects', 'Exercise', 'Faith', 'Social', 'Essentials', 'Rest', 'Wasted'];
 var FOCUS = [1, 2, 3];
 var STALE_H = 12; // an activity with no update for this long stops filling hours (they stay blank)
+var NIGHT_END = 5; // nothing tapped between midnight and this hour: asleep since midnight
 var CATEGORIES = ['FOOD', 'TRANSPORT', 'EDUCATION', 'HEALTH', 'SHOPPING', 'MISCALLENEOUS'];
 var EXPENSE_COL = { FOOD: 2, TRANSPORT: 3, EDUCATION: 4, HEALTH: 5, SHOPPING: 6, MISCALLENEOUS: 7 };
 var EXPENSE_KEYWORDS = [ // matched at the start of a word; first match wins
@@ -130,6 +131,21 @@ function _halfHours(times, values, rest) {
   return out;
 }
 function planDay(times, labels) { return _halfHours(times, labels.map(planCode), 0); } // unlisted times are sleep
+
+// An activity runs on until the next tap, so a forgotten one spoils a day. Two of them are known anyway: School/Work when the
+// timetable starts it, and Sleep at midnight. They count as tapped if nothing was logged since (for Sleep: until NIGHT_END) and the
+// event before still runs (STALE_H): with no more taps at all, the hours go blank about a day later.
+// `events`: LOG, back to midnight at least; `codes`: today's plan in half-hours, or null. -> an event for applyEvent, or null
+function missedTap(events, codes, day, now) {
+  var H = 3600000, night = day + NIGHT_END * H, missed = function (code, t, until) {
+    var last = events.filter(function (e) { return e.t < until; }).pop();
+    return last && last.code !== code && last.t < t && t - last.t < STALE_H * H ? { type: 'set', code: code, t: t } : null;
+  };
+  var ev = now >= night && !(codes && codes[0]) ? missed(0, day, night) : null; // unless the plan has something on at midnight
+  for (var i = 0; !ev && codes && i < 48 && day + i * H / 2 <= now; i++)
+    if (codes[i] === 1 && codes[i - 1] !== 1) ev = missed(1, day + i * H / 2, Infinity);
+  return ev;
+}
 
 function daySummary(hours, plan) {
   var filled = 0, waking = 0, good = 0, hit = 0;
@@ -457,7 +473,20 @@ function _fill(since, extra) {
   var events = _events(first).concat(extra || []).sort(function (a, b) { return a.t - b.t; });
   for (var d = first; d <= now; d += 86400000) writeDay(d, events);
 }
-function tick() { _fill(Date.now() - 86400000); }
+// hourly trigger
+function tick() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var now = Date.now(), day = _dayStart(new Date(now)), name = _props().getProperty('TIMETABLE');
+    var plan = _timetables().indexOf(name) >= 0 ? _planToday(name) : null;
+    var events = _events(day), ev = missedTap(events, plan && plan.codes, day, now);
+    _fill(now - 86400000, ev ? [ev] : []);
+    if (ev) _log({ base: ev.code, override: null }, 'set', 'auto', ev.t);
+    SpreadsheetApp.flush();
+    if (ev && events[events.length - 1].t < ev.t) _save(applyEvent(_load(), ev)); // else you were up before this ran: history only
+  } finally { lock.releaseLock(); }
+}
 
 // ---------- timetable and today ----------
 // remembered for 10 minutes while the tabs stay the same: looking into every tab is slow
@@ -477,6 +506,10 @@ function _cachedPlan(name, dow) {
   var plan = _plan(name, dow);
   cache.put(key, JSON.stringify(plan), 600);
   return plan;
+}
+
+function _planToday(name) {
+  return _cachedPlan(name, (new Date(Utilities.formatDate(new Date(), _tz(), 'yyyy-MM-dd') + 'T00:00:00Z').getUTCDay() + 6) % 7);
 }
 
 // weekday `dow` (0 = Monday) of a timetable tab in half-hours -> {codes, labels}, or null
@@ -499,8 +532,7 @@ function _today(name) {
   });
   var names = _timetables();
   if (names.indexOf(name) < 0) name = '';
-  var dow = (new Date(Utilities.formatDate(now, _tz(), 'yyyy-MM-dd') + 'T00:00:00Z').getUTCDay() + 6) % 7;
-  var plan = (name && _cachedPlan(name, dow)) || { codes: null, labels: null }, sum = daySummary(hours, plan.codes);
+  var plan = (name && _planToday(name)) || { codes: null, labels: null }, sum = daySummary(hours, plan.codes);
   var spent = exp ? exp.values.slice(1).reduce(function (a, v) { return a + (Number(v) || 0); }, 0) : 0;
   return { hours: hours, efficiency: sum.efficiency, match: sum.match, spent: _round(spent), plan: plan.codes, labels: plan.labels, timetables: names, timetable: name,
     expenses: _ledgerRows(100).sort(function (a, b) { return b.t - a.t; }).slice(0, 5).map(function (r) { // emails can arrive late, so not by row
@@ -579,4 +611,4 @@ function setupYear(year) {
 }
 
 if (typeof module !== 'undefined') module.exports = { applyEvent: applyEvent, hourCodes: hourCodes, parseMoney: parseMoney, parseDbsAlert: parseDbsAlert, parseGrabReceipt: parseGrabReceipt,
-  categorize: _categorize, eventTime: eventTime, planCode: planCode, planDay: planDay, daySummary: daySummary, LEGEND: LEGEND };
+  categorize: _categorize, eventTime: eventTime, planCode: planCode, planDay: planDay, missedTap: missedTap, daySummary: daySummary, LEGEND: LEGEND };

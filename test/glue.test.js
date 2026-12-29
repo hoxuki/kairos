@@ -289,6 +289,28 @@ assert.strictEqual(w.hour(0), 3); // 5 min of 3 so far
 w.Clock.t = +new Date(2027, 2, 11, 0, 40); w.gs.tick();
 assert.strictEqual(w.hour(23, new w.Clock(2027, 2, 10)), 3); assert.strictEqual(w.hour(0), 0);
 
+// forgotten taps: the tick puts in Sleep and School/Work, in the hours, in LOG and as the current activity. The next tap wins
+w = world();
+const office = w.add('Office');
+['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].forEach((d, i) => d && office.set(1, i + 1, d));
+for (let i = 18; i < 36; i++) { office.set(i - 16, 1, Math.floor(i / 2) + ':' + (i % 2 ? '30' : '00')); office.set(i - 16, 4, 'Work'); } // Wednesday 9:00-18:00
+w.props.set('TIMETABLE', 'Office');
+const tickAt = (h, m) => { w.Clock.t = +new Date(2027, 2, 10, h, m); w.gs.tick(); return w.gs.doGet({ parameter: { token: 'k' } }); };
+w.Clock.t = +new Date(2027, 2, 9, 22, 33); w.post({ type: 'set', code: 3 }); w.post({ type: 'camera', phone: true });
+assert.deepStrictEqual([tickAt(4, 20).effective, w.hour(3)], [9, 9]);
+r = tickAt(5, 20);
+assert.deepStrictEqual([r.effective, r.since, w.hour(3), w.hour(23, new w.Clock(2027, 2, 9))], [0, +new Date(2027, 2, 10), 0, 9]);
+w.Clock.t = +new Date(2027, 2, 10, 8, 34); w.post({ type: 'set', code: 4 });
+r = tickAt(9, 20); // School/Work began at 9:00
+assert.deepStrictEqual([r.effective, r.since, w.hour(9)], [1, +new Date(2027, 2, 10, 9), 1]);
+rows = w.logRows(); tickAt(10, 20);
+assert.deepStrictEqual([w.logRows(), w.locks, w.tab('LOG').get(rows + 1, 6)], [rows, 0, 'auto']);
+w.Clock.t = +new Date(2027, 2, 10, 19, 10); w.post({ type: 'set', code: 7 });
+assert.deepStrictEqual([tickAt(20, 20).effective, w.hour(17), w.hour(19)], [7, 1, 7]);
+w.Clock.t = +new Date(2027, 2, 11, 5, 10); w.post({ type: 'set', code: 4 }); // up before the tick of that hour: Sleep is history only
+w.Clock.t += 40 * MIN; w.gs.tick();
+assert.deepStrictEqual([JSON.parse(w.props.get('STATE')).base, w.hour(0), w.hour(4), w.hour(5)], [4, 0, 0, 4]);
+
 // timetables: merged cells expand, and today reports plan, match and spend
 w = world();
 const plan = w.add('Term');
