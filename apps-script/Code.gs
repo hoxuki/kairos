@@ -1,5 +1,6 @@
 // KAIROS (Keeps An Intelligent Record Of Self): auto time + expense tracker backend. Paste into Extensions > Apps Script of your tracker spreadsheet.
 var LEGEND = ['Sleep', 'School/Work', 'Study/Learning','Projects', 'Exercise', 'Faith', 'Social', 'Essentials', 'Rest', 'Wasted'];
+var COLORS = ['#6474b8', '#6ea8ff', '#b58cff', '#2ed3c6', '#7ddc5a', '#ffd84d', '#ff8fd0', '#c9a27a', '#9aa4b8', '#ff4d4d']; // keep in sync with web/index.html
 var FOCUS = [1, 2, 3];
 var STALE_H = 12; // an activity with no update for this long stops filling hours (they stay blank)
 var NIGHT_END = 5; // nothing tapped between midnight and this hour: asleep since midnight
@@ -14,8 +15,8 @@ var EXPENSE_KEYWORDS = [ // matched at the start of a word; first match wins
   [['books', 'bookstore', 'bookshop', 'nus', 'coursera'], 'EDUCATION']
 ];
 var PLAN_WORDS = [ // timetable label -> legend code; whole words, first match wins
-  [0, 'lights out|sleep|taps'], [4, 'exercise|stretch|gym|judo|mma|run'], [5, 'qt|church|svc'], [1, 'work|lec|tut|lab|sec'],
-  [6, 'relationship|social'], [3, 'projects?'], [2, 'study|read|review|revision|homework|preread(ing)?|pre-reading'],
+  [0, 'lights out|sleep|taps'], [4, 'exercise|stretch|gym|judo|mma|run'], [5, 'qt|church|svc'], [1, 'work|lec|tut|lab|sec|supp|obs'],
+  [6, 'relationship|social|astronomy'], [3, 'projects?|calibur'], [2, 'study|read|review|revision|homework|preread(ing)?|pre-reading'],
   [7, 'reveille|wash|breakfast|brunch|lunch|dinner|tea|travel|laundry|chores|grocery|groceries|errands|admin|journal|plan|planning'],
   [8, 'rest|break|leisure']
 ];
@@ -32,6 +33,12 @@ var SIGNS = { 'US$': 'USD', 'A$': 'AUD', 'HK$': 'HKD', 'NT$': 'TWD', '\u20AC': '
 function _eff(s) { return s.override != null ? s.override : s.base; }
 function _round(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
 function _safe(s) { return /^[=+\-@]/.test(s) ? "'" + s : s; } // outside text must never become a formula
+// 40% colour on white: light enough for black text in Sheets and Excel, same hue as COLORS in web/index.html
+function _tint(hex) {
+  return '#' + [1, 3, 5].map(function (i) {
+    return ('0' + Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.4 + 255 * 0.6).toString(16)).slice(-2);
+  }).join('');
+}
 
 // client timestamp of an offline-queued item, trusted only if at most maxAge old (default 48h)
 function eventTime(t, now, maxAge) { return typeof t === 'number' && isFinite(t) && t <= now && t >= now - (maxAge || 172800000) ? t : now; }
@@ -205,19 +212,20 @@ function doPost(e) {
     lock = LockService.getScriptLock();
     lock.waitLock(20000);
     locked = true;
-    var res = _handle(d);
-    SpreadsheetApp.flush(); // so a failed write is reported here, and the next request sees this one
+    var props = _props().getProperties();
+    var res = _handle(d, props);
     lock.releaseLock(); locked = false;
     // saves the page a second request; the change is stored by now, so a failure here must not look like a failed save
-    if (res.ok && d.today === true) try { res.today = _today(_props().getProperty('TIMETABLE') || ''); } catch (x) { console.error(x); }
+    if (res.ok && d.today === true) try { res.today = _today(props.TIMETABLE || ''); } catch (x) { console.error(x); }
     return _out(res);
   } catch (x) {
     return _out(_retry(x));
   } finally { if (locked) lock.releaseLock(); }
 }
 
-function _handle(d) {
+function _handle(d, props) {
   var now = Date.now(), bad = function (m) { return { ok: false, error: m }; };
+  var s = _load(props ? props.STATE || null : undefined);
   if (d.type === 'expense') {
     var money = parseMoney(d.amount);
     if (!money || !(money.amount > 0) || money.amount > (money.currency === 'SGD' ? 1e6 : 1e10)) return bad('bad amount');
@@ -225,25 +233,27 @@ function _handle(d) {
     if (cat && CATEGORIES.indexOf(cat) < 0) return bad('bad category');
     var rec = _record({ id: _str(d.id, 64) || Utilities.getUuid(), t: eventTime(d.t, now, 31 * 86400000), money: money,
       category: cat || _categorize(merchant), merchant: merchant, source: 'web' });
-    var v = _view(_load());
+    SpreadsheetApp.flush();
+    var v = _view(s);
     v.expense = { id: rec.id, amount: rec.amount, category: rec.category, status: rec.status };
     return v;
   }
   if (d.type === 'undo' || d.type === 'restore') {
     var id = _str(d.id, 64), row = _ledgerRows(500).filter(function (r) { return r.id === id; })[0];
     if (!row) return bad('not found');
-    if (d.type === 'undo' && row.status === 'ok') _bump(row, -1, 'undone');
-    if (d.type === 'restore' && row.status === 'undone') _bump(row, 1, 'ok');
-    return _view(_load());
+    if (d.type === 'undo' && row.status === 'ok') { _bump(row, -1, 'undone'); SpreadsheetApp.flush(); }
+    if (d.type === 'restore' && row.status === 'undone') { _bump(row, 1, 'ok'); SpreadsheetApp.flush(); }
+    return _view(s);
   }
   if (d.type === 'timetable') {
     var name = _str(d.name, 100);
     if (name && _timetables().indexOf(name) < 0) return bad('no such timetable');
     _props().setProperty('TIMETABLE', name);
-    return _view(_load());
+    if (props) props.TIMETABLE = name;
+    return _view(s);
   }
 
-  var s = _load(), ev;
+  var ev;
   if (d.type === 'set') {
     if (!(typeof d.code === 'number' && d.code % 1 === 0 && d.code >= 0 && d.code <= 9)) return bad('bad code');
     ev = { type: 'set', code: d.code, t: eventTime(d.t, now) };
@@ -253,12 +263,13 @@ function _handle(d) {
   var n = applyEvent(s, ev);
   // Sheets are written (and flushed) before STATE everywhere: if a write fails, the retry still sees a change and redoes both.
   if (ev.type === 'set' && ev.t < now - 60000) { // replayed offline tap
-    if (ev.t === s.baseT && s.base === ev.code) { _fill(ev.t); return _view(s); } // already applied; finish the grid
+    if (ev.t === s.baseT && s.base === ev.code) { _fill(ev.t); SpreadsheetApp.flush(); return _view(s); } // already applied; finish the grid
     if (ev.t < (s.baseT || 0)) { // something newer was chosen since: history only
       _fill(ev.t, [{ t: ev.t, code: ev.code }]);
       _log({ base: ev.code, override: null }, 'set', 'offline', ev.t);
+      SpreadsheetApp.flush();
       // "started earlier" on the page. ponytail: another activity in between is not looked for; read LOG back if that ever matters.
-      if (ev.code === s.base && ev.t < (s.since || s.baseT)) { SpreadsheetApp.flush(); s.since = ev.t; _save(s); }
+      if (ev.code === s.base && ev.t < (s.since || s.baseT)) { s.since = ev.t; _save(s); }
       return _view(s);
     }
     _fill(ev.t, [{ t: ev.t, code: ev.code }, { t: now, code: ev.code }]);
@@ -292,11 +303,13 @@ function _events(from) {
   var sh = _logSheet(), last = sh.getLastRow();
   for (var n = 200; ; n *= 2) {
     var start = Math.max(2, last - n + 1);
-    var ev = (last < 2 ? [] : sh.getRange(start, 1, last - start + 1, 2).getValues())
-      .filter(function (r) { return r[0] instanceof Date; })
+    var raw = last < 2 ? [] : sh.getRange(start, 1, last - start + 1, 6).getValues();
+    // ignore backdated offline/auto rows when deciding if `from` is covered
+    var covered = start === 2 || raw.some(function (r) { return r[0] instanceof Date && !r[5] && r[0].getTime() <= from; });
+    var ev = raw.filter(function (r) { return r[0] instanceof Date; })
       .map(function (r) { return { t: r[0].getTime(), code: Number(r[1]) }; })
       .sort(function (a, b) { return a.t - b.t; });
-    if (start === 2 || (ev.length && ev[0].t <= from)) return ev;
+    if (covered) return ev;
   }
 }
 
@@ -361,14 +374,15 @@ function _bump(x, sign, status) {
   if (sign > 0) parts.push(x.merchant); else if (i >= 0) parts.splice(i, 1);
   var flag = _sheet(LEDGER_SHEET).getRange(x.row, 7);
   // ponytail: two tabs can't be written atomically; a crash exactly between these two writes would count twice on retry.
-  sh.getRange(day.row, col).setValue(total);
+  sh.getRange(day.row, col).setValue(total || '');
   flag.setValue(status);
   if (x.merchant) sh.getRange(day.row, 9).setValue(_safe(parts.join('; ')));
 }
 
 // Logs one expense exactly once per id. The row stays `failed` until the totals are updated, so a retry finishes it.
-function _record(e) {
-  var rows = _ledgerRows(500), old = rows.filter(function (r) { return r.id === e.id; })[0];
+function _record(e, rows) {
+  rows = rows || _ledgerRows(500);
+  var old = rows.filter(function (r) { return r.id === e.id; })[0];
   if (old && old.status !== 'failed') return old;
   var x = { id: e.id, t: e.t, amount: _toSgd(e.money.amount, e.money.currency), category: e.category,
     merchant: e.merchant.replace(/;/g, ',').trim(), source: e.source };
@@ -377,15 +391,17 @@ function _record(e) {
     e.money.currency === 'SGD' ? '' : e.money.currency + ' ' + e.money.amount];
   if (old) sh.getRange(old.row, 1, 1, 8).setValues([values]); else sh.appendRow(values);
   x.row = old ? old.row : rows.length ? rows[rows.length - 1].row + 1 : 2;
+  x.status = 'failed';
+  if (old) Object.assign(old, x); else rows.push(x);
   _bump(x, 1, 'ok');
   x.status = 'ok';
   return x;
 }
 
 // Paying Grab by card gives a bank alert and a receipt: true if the other one of the two is already counted.
-function _twin(p, t, source) {
-  return p.currency === 'SGD' && _ledgerRows(500).some(function (r) {
-    return r.status === 'ok' && r.source === (source === 'grab' ? 'dbs' : 'grab') && r.amount === _round(p.amount) && Math.abs(r.t - t) < 86400000 &&
+function _twin(p, t, source, rows) {
+  return p.currency === 'SGD' && (rows || _ledgerRows(500)).some(function (r) {
+    return r.status === 'ok' && r.source === (source === 'grab' ? 'dbs' : 'grab') && r.amount === _round(p.amount) && Math.abs(r.t - t) < 7200000 &&
       /^grab/i.test(source === 'grab' ? r.merchant : p.merchant);
   });
 }
@@ -400,7 +416,7 @@ function importDbsEmails() {
     var skip = String(_props().getProperty('SKIP_PAYEES') || '').toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(String);
     var label = GmailApp.getUserLabelByName(DBS_LABEL) || GmailApp.createLabel(DBS_LABEL);
     // alerts share a subject so Gmail threads them: a new alert re-surfaces an already-labelled thread, hence the DBS_LAST watermark
-    var last = Number(_props().getProperty('DBS_LAST')) || 0, todo = [], failedThreads = [], mark = last, firstFail = Infinity;
+    var last = Number(_props().getProperty('DBS_LAST')) || 0, todo = [], failedThreads = [], mark = last, firstFail = Infinity, rows;
     var threads = GmailApp.search(query, 0, 50);
     threads.forEach(function (thread) {
       thread.getMessages().forEach(function (msg) {
@@ -413,10 +429,13 @@ function importDbsEmails() {
         var source = m.msg.getFrom().indexOf(GRAB_SENDER) >= 0 ? 'grab' : 'dbs';
         var p = source === 'grab' ? parseGrabReceipt(m.msg.getSubject(), m.msg.getBody()) : parseDbsAlert(m.msg.getPlainBody());
         if (!p) console.log('unparsed: ' + m.msg.getSubject());
-        else if (skip.indexOf(p.merchant.toLowerCase()) >= 0 || _twin(p, m.t, source)) console.log('skipped: ' + m.msg.getSubject());
         else {
-          _record({ id: 'gmail:' + m.msg.getId(), t: m.t, money: p, category: _categorize(p.merchant), merchant: p.merchant || 'DBS', source: source });
-          SpreadsheetApp.flush();
+          rows = rows || _ledgerRows(500);
+          if (skip.indexOf(p.merchant.toLowerCase()) >= 0 || _twin(p, m.t, source, rows)) console.log('skipped: ' + m.msg.getSubject());
+          else {
+            _record({ id: 'gmail:' + m.msg.getId(), t: m.t, money: p, category: _categorize(p.merchant), merchant: p.merchant || 'DBS', source: source }, rows);
+            SpreadsheetApp.flush();
+          }
         }
         mark = m.t;
       } catch (x) {
@@ -445,7 +464,7 @@ function onEdit(e) {
   g.setNotes(g.getNotes().map(function (row, i) {
     return row.map(function (note, j) {
       var lines = note ? note.split('\n').filter(function (l) { return l !== 'manual'; }) : [];
-      if (values[i][j] !== '') lines.push('manual');
+      if (String(values[i][j]).trim() !== '') lines.push('manual');
       return lines.join('\n');
     });
   }));
@@ -468,9 +487,9 @@ function writeDay(start, events) {
   if (changed) sh.getRange(day.row, 2, 1, 24).setValues([values]);
 }
 // Fills every day from `since` until today from LOG plus `extra` events that are about to be logged.
-function _fill(since, extra) {
+function _fill(since, extra, base) {
   var first = _dayStart(new Date(since)), now = Date.now();
-  var events = _events(first).concat(extra || []).sort(function (a, b) { return a.t - b.t; });
+  var events = (base || _events(first - STALE_H * 3600000)).concat(extra || []).sort(function (a, b) { return a.t - b.t; });
   for (var d = first; d <= now; d += 86400000) writeDay(d, events);
 }
 // hourly trigger
@@ -478,13 +497,14 @@ function tick() {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    var now = Date.now(), day = _dayStart(new Date(now)), name = _props().getProperty('TIMETABLE');
+    var now = Date.now(), day = _dayStart(new Date(now)), first = _dayStart(new Date(now - 86400000));
+    var props = _props().getProperties(), name = props.TIMETABLE || '';
     var plan = _timetables().indexOf(name) >= 0 ? _planToday(name) : null;
-    var events = _events(day), ev = missedTap(events, plan && plan.codes, day, now);
-    _fill(now - 86400000, ev ? [ev] : []);
+    var events = _events(first - STALE_H * 3600000), ev = missedTap(events, plan && plan.codes, day, now);
+    _fill(now - 86400000, ev ? [ev] : [], events);
     if (ev) _log({ base: ev.code, override: null }, 'set', 'auto', ev.t);
     SpreadsheetApp.flush();
-    if (ev && events[events.length - 1].t < ev.t) _save(applyEvent(_load(), ev)); // else you were up before this ran: history only
+    if (ev && events[events.length - 1].t < ev.t) _save(applyEvent(_load(props.STATE || null), ev)); // else you were up before this ran: history only
   } finally { lock.releaseLock(); }
 }
 
@@ -512,23 +532,28 @@ function _planToday(name) {
   return _cachedPlan(name, (new Date(Utilities.formatDate(new Date(), _tz(), 'yyyy-MM-dd') + 'T00:00:00Z').getUTCDay() + 6) % 7);
 }
 
-// weekday `dow` (0 = Monday) of a timetable tab in half-hours -> {codes, labels}, or null
-function _plan(name, dow) {
-  var sh = _sheet(name), range = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), 8), cells = range.getDisplayValues();
+function _timetableCells(sh) {
+  var w = Math.min(sh.getMaxColumns(), 8), range = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), w), cells = range.getDisplayValues();
   range.getMergedRanges().forEach(function (m) {
     var top = m.getRow() - 1, left = m.getColumn() - 1;
     for (var r = top; r < Math.min(m.getLastRow(), cells.length); r++)
-      for (var c = left; c < Math.min(m.getLastColumn(), 8); c++) cells[r][c] = cells[top][left];
+      for (var c = left; c < Math.min(m.getLastColumn(), w); c++) cells[r][c] = cells[top][left];
   });
-  var times = [], labels = [];
-  for (var i = 1; i < cells.length && _slot(cells[i][0]) >= 0; i++) { times.push(cells[i][0]); labels.push(cells[i][1 + dow]); }
+  for (var end = 1; end < cells.length && _slot(cells[end][0]) >= 0; end++) {}
+  return { cells: cells, end: end, width: w };
+}
+
+// weekday `dow` (0 = Monday) of a timetable tab in half-hours -> {codes, labels}, or null
+function _plan(name, dow) {
+  var t = _timetableCells(_sheet(name)), times = [], labels = [];
+  for (var i = 1; i < t.end; i++) { times.push(t.cells[i][0]); labels.push(t.cells[i][1 + dow] || ''); }
   return times.length ? { codes: planDay(times, labels), labels: _halfHours(times, labels, '') } : null;
 }
 
 function _today(name) {
   var now = new Date(), time = _day(_sheet(TIME_SHEET), now, 25), exp = _day(_sheet(EXP_SHEET), now, 7);
   var hours = (time ? time.values.slice(1) : new Array(24).fill('')).map(function (v) {
-    return v === '' || !LEGEND[Number(v)] ? null : Number(v);
+    return String(v).trim() === '' || typeof v === 'boolean' || !LEGEND[Number(v)] ? null : Number(v);
   });
   var names = _timetables();
   if (names.indexOf(name) < 0) name = '';
@@ -580,6 +605,29 @@ function _archive(year) {
   keep(dash).getRange(1, 1, v.length, v[0].length).setValues(v);
 }
 
+function _applyColours() {
+  var t = _sheet(TIME_SHEET), leg = t.getRange('AA2:AB11'), grid = t.getRange(2, 2, t.getMaxRows() - 1, 24);
+  leg.setValues(LEGEND.map(function (l, i) { return [i, l]; }));
+  leg.setBackgrounds(COLORS.map(function (c) { var s = _tint(c); return [s, s]; })).setFontColor('#000000');
+  t.setConditionalFormatRules(COLORS.map(function (c, i) {
+    return SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(String(i)).setBackground(_tint(c)).setFontColor('#000000').setRanges([grid]).build();
+  }));
+  _timetables().forEach(function (name) {
+    var sh = _sheet(name), g = _timetableCells(sh);
+    if (g.end < 2 || g.width < 2) return;
+    sh.getRange(2, 2, g.end - 1, g.width - 1).setBackgrounds(g.cells.slice(1, g.end).map(function (row) {
+      return row.slice(1, g.width).map(function (v) { var c = planCode(v); return c == null ? null : _tint(COLORS[c]); });
+    })).setFontColor('#000000');
+  });
+}
+
+// Re-applies colours to TIME TRACKER and any timetable tabs without clearing data.
+function applyColours() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { _applyColours(); SpreadsheetApp.flush(); } finally { lock.releaseLock(); }
+}
+
 function setupYear(year) {
   year = year || new Date().getFullYear();
   try { importDbsEmails(); } catch (e) { console.error('import before reset failed: ' + e); } // late December alerts
@@ -606,9 +654,9 @@ function setupYear(year) {
     t.getRange(2, 2, t.getMaxRows() - 1, 24).clearNote();    // B:Y, drops `manual` marks
     x.getRange(2, 2, x.getMaxRows() - 1, 6).clearContent();  // B:G
     x.getRange(2, 9, x.getMaxRows() - 1, 1).clearContent();  // I
-    t.getRange('AA2:AB11').setValues(LEGEND.map(function (l, i) { return [i, l]; }));
+    _applyColours();
   } finally { lock.releaseLock(); }
 }
 
 if (typeof module !== 'undefined') module.exports = { applyEvent: applyEvent, hourCodes: hourCodes, parseMoney: parseMoney, parseDbsAlert: parseDbsAlert, parseGrabReceipt: parseGrabReceipt,
-  categorize: _categorize, eventTime: eventTime, planCode: planCode, planDay: planDay, missedTap: missedTap, daySummary: daySummary, LEGEND: LEGEND };
+  categorize: _categorize, eventTime: eventTime, planCode: planCode, planDay: planDay, missedTap: missedTap, daySummary: daySummary, LEGEND: LEGEND, COLORS: COLORS, tint: _tint };

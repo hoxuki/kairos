@@ -3,7 +3,10 @@ const assert = require('assert'), fs = require('fs'), vm = require('vm'), path =
 const html = fs.readFileSync(path.join(__dirname, '../web/index.html'), 'utf8');
 const src = html.split('// ---------- pure (test/page.test.js) ----------')[1].split('// ----------')[0];
 const LEGEND = ['Sleep', 'School/Work', 'Study/Learning', 'Projects', 'Exercise', 'Faith', 'Social', 'Essentials', 'Rest', 'Wasted'];
-const { dur, block, inView } = vm.runInNewContext(src + '; ({ dur, block, inView })', { LEGEND });
+const { dur, block, inView, COLORS, back, focusBase } = vm.runInNewContext(src + '; ({ dur, block, inView, COLORS, back, focusBase })', { LEGEND });
+const gs = require('../apps-script/Code.gs');
+assert.deepStrictEqual(LEGEND, gs.LEGEND);
+assert.deepStrictEqual([...COLORS], gs.COLORS);
 const MIN = 60000;
 
 assert.strictEqual(dur(0), 'just started');
@@ -32,5 +35,12 @@ const run = checks => { let hits = []; return [...checks].map(c => { hits = [...
 assert.strictEqual(run('0001000000'), '0000000000'); // one wrong look
 assert.strictEqual(run('0011000000'), '0001111100'); // seen twice; put away, it counts for five more checks
 assert.strictEqual(run('0101010101'), '0001111111'); // every other look misses it
+
+assert.strictEqual(back(100 * MIN, 30, 120 * MIN), 30);
+assert.strictEqual(back(100 * MIN, 5000, 120 * MIN), 2879 - 20);
+assert.strictEqual(back(0, 15, 3000 * MIN), 0);
+assert.deepStrictEqual([0, 1, 2, 3, 4, 9].map(base => focusBase({ base, stale: false })), [false, true, true, true, false, false]);
+assert.strictEqual(focusBase({ base: 2, stale: true }), false);
+assert.strictEqual(focusBase(null), false);
 
 console.log('page tests passed');

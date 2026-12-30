@@ -185,7 +185,6 @@ It worked if the top of the page shows the activity you tapped, today's row in `
 - [Import DBS bank alerts](#bank-alert-emails).
 - [Add a timetable](#timetables).
 - [Add the dashboard](#dashboard).
-- Colour the grid: in **Format > Conditional formatting**, add one "Text is exactly" rule per code on `B2:Y367`.
 
 ## Using it
 
@@ -320,9 +319,9 @@ A label becomes a code when it contains one of these as a whole word. So `lec` m
 | 0 Sleep | `lights out`, `sleep`, `taps` |
 | 4 Exercise | `exercise`, `stretch`, `gym`, `judo`, `mma`, `run` |
 | 5 Faith | `qt`, `church`, `svc` |
-| 1 School/Work | `work`, `lec`, `tut`, `lab`, `sec` |
-| 6 Social | `relationship`, `social` |
-| 3 Projects | `project`, `projects` |
+| 1 School/Work | `work`, `lec`, `tut`, `lab`, `sec`, `supp`, `obs` |
+| 6 Social | `relationship`, `social`, `astronomy` |
+| 3 Projects | `project`, `projects`, `calibur` |
 | 2 Study/Learning | `study`, `read`, `review`, `revision`, `homework`, `preread`, `prereading`, `pre-reading` |
 | 7 Essentials | `reveille`, `wash`, `breakfast`, `brunch`, `lunch`, `dinner`, `tea`, `travel`, `laundry`, `chores`, `grocery`, `groceries`, `errands`, `admin`, `journal`, `plan`, `planning` |
 | 8 Rest | `rest`, `break`, `leisure` |
@@ -400,7 +399,7 @@ The script keeps its own state under **Project Settings > Script Properties**: `
 | To change | Edit |
 |---|---|
 | Activity names | `LEGEND` in `Code.gs`: exactly ten, and the order gives the code. Then edit the labels in `AA2:AB11` by hand rather than running `setupYear` |
-| Colours | `COLORS` in `web/index.html` |
+| Colours | `COLORS` in `web/index.html` and `Code.gs`, then run `applyColours` in Apps Script (colours `TIME TRACKER` and any timetable tabs without resetting the year) |
 | Expense keywords | `EXPENSE_KEYWORDS` in `Code.gs` |
 | Timetable words | `PLAN_WORDS` in `Code.gs` |
 | The 12-hour limit | `STALE_H` in `Code.gs`. The page also says 12 hours in one of its messages |

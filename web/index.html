@@ -224,8 +224,6 @@ const $ = id => document.getElementById(id);
 const store = { get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
                 set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } } };
 const readJson = (k, d) => { try { return JSON.parse(store.get(k)) || d; } catch (e) { return d; } };
-// one colour per legend code, Sleep .. Wasted
-const COLORS = ['#6474b8', '#6ea8ff', '#b58cff', '#2ed3c6', '#7ddc5a', '#ffd84d', '#ff8fd0', '#c9a27a', '#9aa4b8', '#ff4d4d'];
 let view = readJson('view', null), LEGEND = (view && view.legend) || [], timers = [], stuck = '', seq = 0, todaySeq = 0, wasWasted = false;
 
 let sayTimer;
@@ -323,6 +321,8 @@ async function flush() {
 const catchUp = () => flush().then(sent => sent || refreshToday()); // today's reply includes the current activity
 
 // ---------- pure (test/page.test.js) ----------
+// one colour per legend code, Sleep .. Wasted (keep in sync with Code.gs)
+const COLORS = ['#6474b8', '#6ea8ff', '#b58cff', '#2ed3c6', '#7ddc5a', '#ffd84d', '#ff8fd0', '#c9a27a', '#9aa4b8', '#ff4d4d'];
 const dur = ms => {
   const m = Math.floor(ms / 60000), h = Math.floor(m / 60);
   return m < 1 ? 'just started' : [h && h + ' h', m % 60 && m % 60 + ' min'].filter(Boolean).join(' ');
@@ -337,6 +337,9 @@ function block(t, i) {
 
 // a phone counts once two of the last six checks saw it: one wrong look is not enough, and one missed look does not clear it
 function inView(hits) { return hits.filter(Boolean).length > 1; }
+// presses under "Started earlier?" add up, at most 48h back from now (1 min cushion for sending)
+const back = (since, mins, now) => Math.max(0, Math.min(mins, Math.floor((since - (now - 172740000)) / 60000)));
+const focusBase = v => !!(v && !v.stale && v.base >= 1 && v.base <= 3);
 
 // ---------- state ----------
 // what the server said, with taps still in the queue laid on top
@@ -588,7 +591,7 @@ function drift(v) {
 }
 
 // ---------- page ----------
-const sync = () => flush().then(refresh);
+const sync = () => flush().then(() => (document.visibilityState === 'visible' || $('driftOn').checked || $('cam').checked) && refresh());
 function show() {
   const ok = ready();
   settings(!ok || !!show.force);
@@ -599,7 +602,7 @@ function show() {
   if (view) { render(optimistic(view)); say(nowText()); }
   else { $('grid').innerHTML = '<i class="skel"></i>'.repeat(10); say('Loading...'); }
   catchUp();
-  timers = [setInterval(sync, 60000), setInterval(refreshToday, 300000, true), setInterval(renderNow, 15000)]; // also while hidden: drift alerts need it
+  timers = [setInterval(sync, 60000), setInterval(() => document.visibilityState === 'visible' && refreshToday(true), 300000), setInterval(renderNow, 15000)]; // sync stays on while hidden if drift alerts or camera need it
 }
 function settings(open) { $('settings').hidden = !open; $('showSettings').setAttribute('aria-expanded', open); }
 document.addEventListener('visibilitychange', () => {
@@ -613,8 +616,14 @@ $('showSettings').onclick = () => {
   $('url').value = store.get('url');
 };
 $('fix').ontoggle = () => { earlier = 0; renderNow(); };
-$('earlier').onclick = e => { earlier += +e.target.dataset.min || 0; renderNow(); };
-$('saveStart').onclick = () => { const s = optimistic(view); add({ type: 'set', code: s.base, t: s.since - earlier * 60000 }); };
+$('earlier').onclick = e => {
+  const s = view && optimistic(view);
+  if (s && s.since !== undefined) { earlier = back(s.since, earlier + (+e.target.dataset.min || 0), Date.now()); renderNow(); }
+};
+$('saveStart').onclick = () => {
+  const s = optimistic(view), m = s && s.since !== undefined ? back(s.since, earlier, Date.now()) : 0;
+  if (m) add({ type: 'set', code: s.base, t: s.since - m * 60000 });
+};
 $('settingsForm').onsubmit = e => { e.preventDefault(); store.set('url', $('url').value.trim()); store.set('token', $('token').value.trim()); show.force = false; show(); };
 $('wake').onclick = () => add({ type: 'set', code: 7 }); // Essentials
 $('expense').onsubmit = async e => {
@@ -642,9 +651,14 @@ const LOOKS = [[0, 0, 1], [.25, .25, .5], [0, .5, .5], [.5, .5, .5], [0, 0, .5],
 const part = document.createElement('canvas');
 async function look([x, y, size]) {
   const v = $('vid'), w = v.videoWidth, h = v.videoHeight;
-  part.width = w * size; part.height = h * size;
-  part.getContext('2d').drawImage(v, x * w, y * h, part.width, part.height, 0, 0, part.width, part.height);
-  return (await model.detect(part, 20, .3)).some(p => p.class === 'cell phone');
+  if (!w || !h) return false;
+  let src = v;
+  if (size < 1) {
+    part.width = w * size; part.height = h * size;
+    part.getContext('2d').drawImage(v, x * w, y * h, part.width, part.height, 0, 0, part.width, part.height);
+    src = part;
+  }
+  return (await model.detect(src, 20, .3)).some(p => p.class === 'cell phone');
 }
 async function sendPhone(phone) {
   seq++;
@@ -666,16 +680,20 @@ async function check() {
   try {
     if (!stream.active) { // the computer slept or the camera was unplugged: wait for it
       hits = []; turn = 0; seen = false; $('camText').textContent = 'Waiting for the camera...';
-      if (lastPhone && Date.now() > again) sendPhone(false);
+      if (lastPhone && Date.now() > again) await sendPhone(false);
       await openCam();
+    }
+    if (document.visibilityState === 'hidden' && view && !focusBase(view) && view.override == null) {
+      hits = []; turn = 0; seen = false;
+      if (lastPhone && Date.now() > again) await sendPhone(false);
+      return;
     }
     if (tf.backend().gpgpu?.gl.isContextLost()) { // the graphics chip was reset: the model would see nothing from now on, without an error
       const make = tf.findBackendFactory('webgl');
       tf.removeBackend('webgl'); tf.registerBackend('webgl', make, 2); model = null;
     }
     model ||= await cocoSsd.load();
-    const t = Date.now();
-    seen = await look(LOOKS[turn]) || seen; took = Date.now() - t;
+    if (!seen) { const t = Date.now(); seen = await look(LOOKS[turn]); took = Date.now() - t; } else took = 0;
     if (!$('cam').checked) return;
     turn = (turn + 1) % LOOKS.length;
     if (turn) return;
@@ -683,11 +701,12 @@ async function check() {
     const phone = inView(hits);
     $('camText').textContent = 'Last check ' + new Date().toLocaleTimeString() + ': ' + ['no phone', 'phone not seen this time', 'phone seen, checking again', 'phone seen'][2 * seen + phone];
     seen = false;
-    // also when a tap has cleared it with the phone still there
-    if ((phone !== lastPhone || phone && view.override == null) && Date.now() > again) await sendPhone(phone);
+    // skip 60s re-POSTs while not on a focus activity; also catch a tap that cleared the override
+    const active = !view || focusBase(view) || view.override != null;
+    if ((active ? phone !== lastPhone || phone && view?.override == null : lastPhone && !phone) && Date.now() > again) await sendPhone(active && phone);
     if (!$('cam').checked) { if (lastPhone) await sendPhone(false); return; } // unticked while that was in flight
-    if (phone && lastPhone && view.override == null) $('camText').textContent += ', not counted during ' + LEGEND[view.base];
-  } catch (e) { if (e.name === 'NotAllowedError') await camOff(); say(e.message, true); } // refused: don't keep asking
+    if (phone && view && !focusBase(view) && view.override == null) $('camText').textContent += ', not counted during ' + (view.stale ? 'idle' : LEGEND[view.base]);
+  } catch (e) { if (e.name === 'NotAllowedError') { await camOff(); say(e.message, true); } else if (stream?.active) say(e.message, true); } // refused: stop; unplugged: keep waiting quietly
   finally { next = Date.now() + 10 * took; } // without a graphics chip a look takes seconds: leave the page most of the time
 }
 async function camOff() {
@@ -708,8 +727,9 @@ $('cam').onchange = async () => {
       model = await cocoSsd.load();
     }
     await openCam();
-    ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 800)']))); // a page's own timers slow to one a minute in the background
-    ticker.onmessage = check;
+    const u = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 800)']));
+    ticker = new Worker(u); // a page's own timers slow to one a minute in the background
+    ticker.onmessage = () => { URL.revokeObjectURL(u); ticker.onmessage = check; check(); };
   } catch (e) { await camOff(); say('Camera: ' + e.message, true); }
   finally { $('cam').disabled = false; }
 };

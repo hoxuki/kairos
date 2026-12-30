@@ -13,7 +13,7 @@ function world() {
   const A1 = a => { const m = a.match(/^([A-Z]+)(\d+)$/); return [Number(m[2]), [...m[1]].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0)]; };
 
   function sheet(name) {
-    const sh = { name, cells: new Map(), notes: new Map(), merges: [], cols: 26 };
+    const sh = { name, cells: new Map(), notes: new Map(), bgs: new Map(), rules: [], merges: [], cols: 26 };
     const key = (r, c) => r + ',' + c;
     const last = () => Math.max(0, ...[...sh.cells.keys()].map(k => Number(k.split(',')[0])));
     const get = (r, c) => { const v = sh.cells.get(key(r, c)); return typeof v === 'function' ? v() : v === undefined ? '' : v; }; // a function stands for a formula
@@ -26,10 +26,12 @@ function world() {
     const range = (row, col, h = 1, wd = 1) => {
       const grid = f => Array.from({ length: h }, (_, i) => Array.from({ length: wd }, (_, j) => f(row + i, col + j)));
       const each = f => grid(f);
-      return {
+      const rangeObj = {
         getRow: () => row, getColumn: () => col, getLastRow: () => row + h - 1, getLastColumn: () => col + wd - 1, getSheet: () => api,
         getValue: () => get(row, col), getValues: () => grid(get), getDisplayValue: () => String(get(row, col)), getDisplayValues: () => grid((r, c) => String(get(r, c))),
         setValue: v => set(row, col, v), setValues: vs => each((r, c) => set(r, c, vs[r - row][c - col])),
+        setBackgrounds: bs => { w.writes++; each((r, c) => { const v = bs[r - row][c - col]; if (v == null || v === '') sh.bgs.delete(key(r, c)); else sh.bgs.set(key(r, c), v); }); return rangeObj; },
+        setFontColor() { return rangeObj; },
         setFormula: f => { const m = f.match(/CURRENCY:(\w{3})SGD/); w.writes++; sh.cells.set(key(row, col), w.rates[m[1]] || '#N/A'); },
         setFormulaR1C1: f => { w.writes++; each((r, c) => sh.cells.set(key(r, c), f)); },
         setNumberFormat() { return this; }, setFontWeight() { return this; },
@@ -38,6 +40,7 @@ function world() {
         clearNote: () => each((r, c) => sh.notes.delete(key(r, c))),
         getMergedRanges: () => sh.merges.map(([r, c, mh, mw]) => range(r, c, mh, mw)),
       };
+      return rangeObj;
     };
     const api = {
       sh, get, set, range,
@@ -51,12 +54,13 @@ function world() {
         return range(a, b, c, d);
       },
       getMaxColumns: () => sh.cols, insertColumnsAfter: (after, howMany) => { sh.cols += howMany; }, setFrozenRows() {},
+      getConditionalFormatRules: () => sh.rules, setConditionalFormatRules: rs => { w.writes++; sh.rules = rs; },
       getLastRow: last, getMaxRows: () => 400,
       getDataRange: () => range(1, 1, last(), Math.max(...[...sh.cells.keys()].map(k => Number(k.split(',')[1])))),
       appendRow: vs => { const r = last() + 1; vs.forEach((v, j) => set(r, j + 1, v)); },
       copyTo: () => {
         const copy = sheet('Copy of ' + sh.name);
-        copy.sh.cells = new Map(sh.cells); copy.sh.notes = new Map(sh.notes); copy.sh.cols = sh.cols; w.tabs.push(copy);
+        copy.sh.cells = new Map(sh.cells); copy.sh.notes = new Map(sh.notes); copy.sh.bgs = new Map(sh.bgs); copy.sh.rules = sh.rules.slice(); copy.sh.cols = sh.cols; w.tabs.push(copy);
         return copy;
       },
     };
@@ -74,7 +78,21 @@ function world() {
   const ss = { getSheetByName: n => w.tab(n) || null, getSheets: () => w.tabs, insertSheet: w.add, getSpreadsheetTimeZone: () => 'local' };
   const ctx = {
     Date: Clock, console: { log() {}, error() {} },
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() { if (w.flushError) throw new Error(w.flushError); } },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ss,
+      flush() { if (w.flushError) throw new Error(w.flushError); },
+      newConditionalFormatRule: () => {
+        const rule = {};
+        const b = {
+          whenTextEqualTo: s => (rule.text = s, b),
+          setBackground: c => (rule.bg = c, b),
+          setFontColor: c => (rule.fg = c, b),
+          setRanges: rs => (rule.ranges = rs, b),
+          build: () => rule,
+        };
+        return b;
+      },
+    },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.has(k) ? props.get(k) : null, setProperty: (k, v) => { w.writes++; props.set(k, v); }, getProperties: () => Object.fromEntries(props) }) },
     CacheService: { getScriptCache: () => ({ get: k => cache.get(k) || null, put: (k, v) => cache.set(k, v) }) },
     LockService: { getScriptLock: () => ({ waitLock() { if (w.busy) throw new Error('lock timeout'); w.locks++; }, releaseLock() { w.locks--; } }) },
@@ -371,6 +389,13 @@ w.gs.setupYear(2027);
 w.time = w.tab('TIME TRACKER'); w.exp = w.tab('EXPENDATURE TRACKER');
 assert.deepStrictEqual([1, 2, 14, 25, 26, 27].map(c => w.time.get(1, c)), ['DATE', '12am', '12pm', '11pm', 'NOTES', 'LEGEND']);
 assert.strictEqual(w.time.get(11, 28), 'Wasted');
+assert.strictEqual(w.time.sh.bgs.get('2,27'), '#c1c7e3');
+assert.strictEqual(w.time.sh.bgs.get('11,28'), '#ffb8b8');
+assert.strictEqual(w.time.getConditionalFormatRules().length, 10);
+assert.strictEqual(w.time.getConditionalFormatRules()[0].text, '0');
+assert.strictEqual(w.time.getConditionalFormatRules()[0].bg, '#c1c7e3');
+assert.strictEqual(w.time.getConditionalFormatRules()[9].text, '9');
+assert.strictEqual(w.time.getConditionalFormatRules()[9].bg, '#ffb8b8');
 assert.deepStrictEqual(w.exp.getRange(1, 1, 1, 9).getValues()[0], ['DATE', 'FOOD', 'TRANSPORT', 'EDUCATION', 'HEALTH', 'SHOPPING', 'MISCALLENEOUS', 'TOTAL', 'NOTES']);
 const total = '=IF(COUNT(RC[-6]:RC[-1]),SUM(RC[-6]:RC[-1]),"")';
 assert.deepStrictEqual([w.exp.get(2, 8), w.exp.get(367, 8)], [total, total]);
@@ -382,5 +407,58 @@ w.post({ type: 'expense', amount: 4.5, category: 'FOOD', id: 'f' });
 assert.strictEqual(w.food(), 4.5);
 w = world(); w.time.set(1, 2, 'midnight'); w.gs.setupYear(2027);
 assert.deepStrictEqual([w.time.getMaxColumns(), w.time.get(1, 2)], [28, 'midnight']);
+
+// backdated offline row at the bottom of LOG must not truncate _events
+w = world();
+const dayStart = +new Date(2027, 2, 10, 0, 0);
+w.Clock.t = dayStart + 10 * H;
+w.post({ type: 'set', code: 2 });
+const log2 = w.tab('LOG');
+for (let i = 0; i < 250; i++) log2.appendRow([new w.Clock(dayStart + 10 * H + i * 1000), 2, 2, '', 'camera', '']);
+log2.appendRow([new w.Clock(dayStart - 5 * H), 0, 0, '', 'set', 'offline']);
+assert.strictEqual(w.gs._events(dayStart).length, 252);
+
+// undoing the only expense in a category clears the cell to '' instead of leaving 0
+w = world();
+w.post({ type: 'expense', amount: 4.5, merchant: 'kopi', id: 'only' });
+assert.strictEqual(w.food(), 4.5);
+w.post({ type: 'undo', id: 'only' });
+assert.strictEqual(w.food(), '');
+assert.strictEqual(w.today().spent, 0);
+
+// whitespace-only cell in TIME TRACKER is ignored (not marked manual, not counted as 0 Sleep)
+w = world();
+const wsCell = w.time.range(w.row(), 4);
+wsCell.setValue(' '); w.gs.onEdit({ range: wsCell });
+assert.strictEqual(w.time.sh.notes.get(w.row() + ',4') || '', '');
+assert.strictEqual(w.today().hours[2], null);
+
+// _twin uses a 2-hour window: same SGD Grab fare 3 hours later counts as a new ride, 20 min later is deduplicated
+w = world();
+const ride2 = (id, amount) => w.emails.push({ id, t: w.Clock.t, from: 'no-reply@grab.com', subject: 'Your Grab E-Receipt', body: '<p>Total Paid</p><p>S$' + amount + '</p>' });
+ride2('ga', '9.00'); w.gs.importDbsEmails();
+w.Clock.t += 20 * MIN; w.mail('ca', 'SGD9.00', 'GRAB*A-10'); w.gs.importDbsEmails();
+assert.strictEqual(w.exp.get(w.row(), 3), 9);
+w.Clock.t += 3 * H; ride2('gb', '9.00'); w.gs.importDbsEmails();
+assert.strictEqual(w.exp.get(w.row(), 3), 18);
+
+// standalone applyColours() colours TIME TRACKER and timetable tabs without clearing data
+w = world();
+w.time.insertColumnsAfter(26, 2);
+w.time.set(w.row(), 2, 3);
+const tt = w.add('Week');
+['', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'].forEach((d, i) => d && tt.set(1, i + 1, d));
+tt.set(2, 1, '09:00'); tt.set(2, 2, 'Work'); tt.set(3, 1, '09:30'); tt.set(3, 2, 'Mystery');
+tt.set(4, 1, 'Notes'); tt.set(4, 2, 'Work'); // non-time row must stay uncoloured
+tt.set(2, 3, 'Study'); tt.sh.merges.push([2, 3, 2, 1]); // merged Study spans row 2..3
+w.gs.applyColours();
+assert.strictEqual(w.time.get(w.row(), 2), 3);
+assert.strictEqual(w.time.sh.bgs.get('2,27'), '#c1c7e3');
+assert.strictEqual(w.time.getConditionalFormatRules().length, 10);
+assert.strictEqual(tt.sh.bgs.get('2,2'), '#c5dcff');
+assert.strictEqual(tt.sh.bgs.get('3,2'), undefined);
+assert.strictEqual(tt.sh.bgs.get('2,3'), '#e1d1ff');
+assert.strictEqual(tt.sh.bgs.get('3,3'), '#e1d1ff');
+assert.strictEqual(tt.sh.bgs.get('4,2'), undefined);
 
 console.log('all glue tests passed');

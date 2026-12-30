@@ -87,9 +87,12 @@ assert.strictEqual(eventTime(NOW - H, NOW), NOW - H);
 assert.strictEqual(eventTime(NOW - 48 * H, NOW), NOW - 48 * H);
 assert.strictEqual(eventTime(NOW - 72 * H, NOW, 31 * 24 * H), NOW - 72 * H); // expenses
 [NOW - 49 * H, NOW + 1, '5', undefined, NaN].forEach(t => assert.strictEqual(eventTime(t, NOW), NOW));
+// colours
+same(m.exports.COLORS.map(m.exports.tint), ['#c1c7e3', '#c5dcff', '#e1d1ff', '#abede8', '#cbf1bd', '#ffefb8', '#ffd2ec', '#e9daca', '#d7dbe3', '#ffb8b8']);
 // timetable labels
 [['Lights Out', 0], ['Stretch + Journal + Plan', 4], ['Breakfast', 7], ['Church Life Group', 5], ['Travel Time', 7], ['Tea Break', 7],
  ['Break', 8], ['CS2030 Lec', 1], ['Project work', 1], ['Projects', 3], ['Study: pre-reading', 2], ['Relationship', 6], ['Running errands', 7],
+ ['MA1301 MATH CLINIC SUPP @ S17-05-11', 1], ['PC2411 OBS @ FOOTBALL FIELD (S17)', 1], ['Calibur', 3], ['CALIBUR @ WS', 3], ['Astronomy', 6],
  ['', null], ['???', null]].forEach(([label, code]) => assert.strictEqual(planCode(label), code, label));
 let p = planDay(['06:00', '06:30', '07:00'], ['Wash', '', 'Gym']);
 assert.strictEqual(p.length, 48);
