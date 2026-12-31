@@ -9,7 +9,7 @@ function world() {
     static now() { return Clock.t; }
   }
   Clock.t = +new Date(2027, 2, 10, 12, 0); // Wed 10 Mar 2027, noon
-  const w = { Clock, writes: 0, emails: [], rates: {}, locks: 0 };
+  const w = { Clock, writes: 0, emails: [], rates: {}, locks: 0, fetches: [], sentMail: [] };
   const A1 = a => { const m = a.match(/^([A-Z]+)(\d+)$/); return [Number(m[2]), [...m[1]].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0)]; };
 
   function sheet(name) {
@@ -78,6 +78,7 @@ function world() {
   const ss = { getSheetByName: n => w.tab(n) || null, getSheets: () => w.tabs, insertSheet: w.add, getSpreadsheetTimeZone: () => 'local' };
   const ctx = {
     Date: Clock, console: { log() {}, error() {} },
+    UrlFetchApp: { fetch: (url, opts) => w.fetches.push({ url, payload: JSON.parse(opts.payload) }) },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ss,
       flush() { if (w.flushError) throw new Error(w.flushError); },
@@ -104,6 +105,7 @@ function world() {
     },
     GmailApp: {
       getUserLabelByName: () => ({}), createLabel: () => ({}),
+      sendEmail: (to, subject, body) => w.sentMail.push({ to, subject, body }),
       search: query => {
         const grouped = new Map();
         w.emails.forEach(e => {
@@ -525,5 +527,42 @@ w.post({ type: 'expense', amount: 12, merchant: 'STALL 08', id: 'meal_ok' });
 w.post({ type: 'expense', amount: 120, merchant: 'STALL 09', id: 'meal_big' });
 assert.strictEqual(w.food(), 12);
 assert.strictEqual(w.exp.get(w.row(), 7), 120);
+
+// 2027 Quests, setupGoals(), check milestone updates, and Hardcore Penalty lifecycle with webhooks + email
+w = world();
+w.props.set('PENALTY_WEBHOOK', 'https://example.com/start');
+w.props.set('PENALTY_CLEAR_WEBHOOK', 'https://example.com/clear');
+w.props.set('PENALTY_EMAIL', 'me@example.com');
+w.time.set(w.row(), 2, 3);
+w.gs.setupGoals();
+assert.strictEqual(w.time.get(w.row(), 2), 3); // non-destructive
+assert.ok(w.tab('GOALS'));
+const gSh = w.tab('GOALS');
+gSh.appendRow(['Ship Apps', 'check', '', '', 4, 'apps', 0]);
+w.gs.setupGoals(); // must not overwrite existing GOALS
+assert.strictEqual(gSh.getLastRow(), 13);
+assert.ok(w.post({ type: 'goal', name: 'Ship Apps', delta: 1 }).ok);
+assert.strictEqual(gSh.get(13, 7), 1);
+const qt = w.today();
+assert.ok(qt.quests && qt.quests.items.length === 12);
+assert.strictEqual(qt.quests.items[11].ytd, 1);
+
+// 2h Wasted triggers Penalty + webhook + email; 30m focus stays active; 60m focus clears + clear webhook
+w.time.set(w.row(), 3, 9);
+w.time.set(w.row(), 4, 9);
+const penOn = w.post({ type: 'set', code: 2 });
+assert.strictEqual(penOn.penalty.active, true);
+assert.strictEqual(w.fetches.length, 1);
+assert.strictEqual(w.fetches[0].url, 'https://example.com/start');
+assert.strictEqual(w.fetches[0].payload.event, 'penalty_start');
+assert.strictEqual(w.sentMail.length, 1);
+w.Clock.t += 30 * MIN;
+assert.strictEqual(w.gs.doGet({ parameter: { token: 'k' } }).penalty.doneMin, 30);
+w.Clock.t += 35 * MIN;
+const penOff = w.post({ type: 'set', code: 7 });
+assert.strictEqual(penOff.penalty.active, false);
+assert.strictEqual(w.fetches.length, 2);
+assert.strictEqual(w.fetches[1].url, 'https://example.com/clear');
+assert.strictEqual(w.fetches[1].payload.event, 'penalty_clear');
 
 console.log('all glue tests passed');

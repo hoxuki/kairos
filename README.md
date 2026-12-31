@@ -377,6 +377,35 @@ Rows 20 to 35, and from row 52 down, are free for the charts. Colours and border
 
 It worked if `A7:A18` shows the twelve months of the year and no cell shows an error. If the pasted formulas show errors, check the **Locale** from [step 2](#2-create-the-spreadsheet).
 
+## 2027 Quests and Penalties
+
+1. Run `setupGoals` in the Apps Script toolbar (or `setupYear`, which calls it automatically) to create the `GOALS` tab with starter quests. It never overwrites an existing `GOALS` tab.
+2. Edit the rows in `GOALS` freely to match your 2027 targets (`TYPE`: `hours`, `max_hours`, `spend`, or `check`; `CODES`: comma-separated activity codes `0`–`9`; `DAILY` and `ANNUAL` targets).
+
+The web app shows **Daily Quest** (today's targets + streak), **2027 Quests** (annual progress bars with an expected-pace marker, 28-day consistency strips, and a collapsible 12-month consistency chart), and `+1`/`−` buttons for `check` milestones.
+
+### Hardcore Penalty & Real-Life App Blocking
+
+A **Penalty** activates when:
+- **Wasted hours** today exceed `PENALTY_WASTE_H` (default `1`, i.e. 2+ h of code `9`), or
+- **Yesterday's Daily Quest** was missed (checked once the local hour is 6 am or later).
+
+To clear a Penalty, log **60 minutes** of focus work (codes `1`, `2`, or `3`) after it triggers (`PENALTY_RECOVERY_MIN`).
+
+To enforce real-life consequences, add any of these optional properties under **Project Settings > Script Properties** in Apps Script:
+
+| Property | Effect |
+|---|---|
+| `PENALTY_WEBHOOK` | URL `POST`ed with JSON (`event: "penalty_start"` / `"penalty_clear"`) when Penalty starts or clears |
+| `PENALTY_CLEAR_WEBHOOK` | Optional separate URL `POST`ed when Recovery completes |
+| `PENALTY_EMAIL` | Optional email address notified when a Penalty triggers |
+
+**Android (MacroDroid) setup for automatic app blocking:**
+1. Create a macro with trigger **Webhook (URL)** and copy its URL into `PENALTY_WEBHOOK`.
+2. Add actions to launch your home screen or block/force-stop your distracting apps (and set a variable `kairos_penalty = true`).
+3. Create a second macro for `PENALTY_CLEAR_WEBHOOK` that sets `kairos_penalty = false`.
+4. Add an **Application Launched** trigger for distracting apps constrained by `kairos_penalty == true` → **Press Home** / show block screen.
+
 ## Spreadsheet reference
 
 | Tab | Written by | Contents |
@@ -385,6 +414,7 @@ It worked if `A7:A18` shows the twelve months of the year and no cell shows an e
 | `EXPENDATURE TRACKER` | the script, and you | A date, B to G `FOOD`, `TRANSPORT`, `EDUCATION`, `HEALTH`, `SHOPPING`, `MISCALLENEOUS`, H total (formula), I merchant notes |
 | `LOG` | the script | time, effective, base, override, type, note |
 | `EXPENSE LOG` | the script | id, time, amount, category, merchant, source, status (`ok`, `undone`, `failed`), original (foreign amount). L1 is a scratch cell for exchange rates |
+| `GOALS` | you (created by `setupGoals`) | QUEST, TYPE (`hours`/`max_hours`/`spend`/`check`), CODES, DAILY, ANNUAL, UNIT, DONE |
 | `DASHBOARD` | you (formulas) | see [Dashboard](#dashboard) |
 | timetable tabs | you | see [Timetables](#timetables) |
 
@@ -392,7 +422,7 @@ It worked if `A7:A18` shows the twelve months of the year and no cell shows an e
 
 In `LOG`, base is what you tapped, override is 9 while the focus check sees a phone, and effective is the one that counts. The note `offline` marks a tap that arrived late, or whose start you moved back. The note `auto` marks one that KAIROS put in for you.
 
-The script keeps its own state under **Project Settings > Script Properties**: `STATE` (current activity), `TIMETABLE` (the chosen one), `MAIL_SEEN` (recently processed email IDs) and `FX_...` (last known exchange rates). Leave those alone. Only `TOKEN` and `SKIP_PAYEES` are yours to set.
+The script keeps its own state under **Project Settings > Script Properties**: `STATE` (current activity), `TIMETABLE` (the chosen one), `MAIL_SEEN` (recently processed email IDs), `PENALTY` (active penalty state) and `FX_...` (last known exchange rates). Leave those alone. `TOKEN`, `SKIP_PAYEES`, `PENALTY_WEBHOOK`, `PENALTY_CLEAR_WEBHOOK`, and `PENALTY_EMAIL` are yours to set.
 
 ## Customising
 
@@ -481,6 +511,7 @@ Send a GET to your `/exec` URL with `token` in the query to read the current act
 | `undo`, `restore` | `id`: an expense among the last 500 |
 | `recat` | `id`: an expense among the last 500, `category`: one of the six categories |
 | `timetable` | `name`: a timetable tab, or empty for none |
+| `goal` | `name`: a `check` quest in `GOALS`, `delta`: whole-number change (e.g. `1` or `-1`) |
 
 Add `"today": true` to any of them to get today's summary in the reply.
 

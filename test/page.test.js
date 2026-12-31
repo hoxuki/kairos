@@ -3,7 +3,7 @@ const assert = require('assert'), fs = require('fs'), vm = require('vm'), path =
 const html = fs.readFileSync(path.join(__dirname, '../web/index.html'), 'utf8');
 const src = html.split('// ---------- pure (test/page.test.js) ----------')[1].split('// ----------')[0];
 const LEGEND = ['Sleep', 'School/Work', 'Study/Learning', 'Projects', 'Exercise', 'Faith', 'Social', 'Essentials', 'Rest', 'Wasted'];
-const { dur, block, inView, COLORS, back, focusBase } = vm.runInNewContext(src + '; ({ dur, block, inView, COLORS, back, focusBase })', { LEGEND });
+const { dur, block, inView, COLORS, back, focusBase, paceText } = vm.runInNewContext(src + '; ({ dur, block, inView, COLORS, back, focusBase, paceText })', { LEGEND });
 const gs = require('../apps-script/Code.gs');
 assert.deepStrictEqual(LEGEND, gs.LEGEND);
 assert.deepStrictEqual([...COLORS], gs.COLORS);
@@ -42,5 +42,12 @@ assert.strictEqual(back(0, 15, 3000 * MIN), 0);
 assert.deepStrictEqual([0, 1, 2, 3, 4, 9].map(base => focusBase({ base, stale: false })), [false, true, true, true, false, false]);
 assert.strictEqual(focusBase({ base: 2, stale: true }), false);
 assert.strictEqual(focusBase(null), false);
+
+assert.strictEqual(paceText({ type: 'hours', delta: 0, unit: 'h' }), 'On pace');
+assert.strictEqual(paceText({ type: 'hours', delta: 12, unit: 'h' }), '+12 h ahead');
+assert.strictEqual(paceText({ type: 'hours', delta: -5, unit: 'h' }), '-5 h behind');
+assert.strictEqual(paceText({ type: 'spend', delta: -45, unit: 'S$' }), 'S$45 under pace');
+assert.strictEqual(paceText({ type: 'spend', delta: 30, unit: 'S$' }), 'S$30 over pace');
+assert.strictEqual(paceText({ type: 'check', delta: null, unit: '' }), '');
 
 console.log('page tests passed');

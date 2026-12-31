@@ -30,6 +30,58 @@
   #showSettings { background:none; border:0; margin-right:-12px; color:var(--mute); }
   section, #drift, #dropped { background:var(--card); border-radius:12px; padding:12px; margin:0 0 12px; }
   #drift { background:#4a1518; border:2px solid var(--bad); font-weight:700; }
+  #penalty { background:#2a1114; border:2px solid var(--bad); padding:10px 12px; }
+  #penalty .pen-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:6px; font-size:.875rem; }
+  #penalty .pen-left { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #penalty strong { color:var(--bad); }
+  #penalty #penProg { white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--fg); font-size:.8rem; flex:none; }
+  .pbar { position:relative; height:6px; background:var(--line); border-radius:3px; overflow:visible; }
+  .pbar > i { display:block; height:100%; border-radius:3px; background:var(--acc); transition:width .25s; }
+  .pbar > b { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--fg); transform:translateX(-1px); border-radius:1px; pointer-events:none; }
+  .pbar.good > i { background:#7ddc5a; }
+  .pbar.bad > i { background:var(--bad); }
+  .qtabs { display:inline-flex; gap:2px; padding:2px; border-radius:8px; background:var(--bg); border:1px solid var(--line); flex:none; }
+  .qtabs button { min-height:28px; padding:2px 10px; border:0; border-radius:6px; background:transparent; color:var(--mute); font-size:.8rem; font-weight:500; }
+  .qtabs button[aria-selected="true"] { background:var(--line); color:var(--fg); font-weight:600; }
+  .qsum { display:grid; gap:6px; margin:2px 0 8px; }
+  .qsum .qmeta { font-size:.8rem; }
+  .qsub { margin:0 0 6px; font-size:.78rem; }
+  .dlist { list-style:none; margin:0; padding:0; }
+  .drow { display:flex; align-items:center; gap:8px; padding:7px 0; border-top:1px solid var(--line); font-size:.88rem; }
+  .drow:first-child { border-top:0; }
+  .drow.done { opacity:.68; }
+  .drow .qmark { flex:none; width:14px; text-align:center; font-weight:700; color:var(--mute); }
+  .drow .qmark.hit { color:#7ddc5a; }
+  .drow .qmark.bad { color:var(--bad); }
+  .drow .qname { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .drow .qval { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--mute); font-size:.8rem; }
+  .drow.bad .qval { color:var(--bad); }
+  .glist { display:grid; }
+  .gitem { border-top:1px solid var(--line); }
+  .gitem:first-child { border-top:0; }
+  .gplain { padding:8px 0; display:grid; gap:6px; }
+  .gitem > summary { display:grid; gap:6px; padding:8px 0; min-height:0; border-radius:6px; }
+  .gitem > summary:hover { background:rgba(255,255,255,.03); }
+  .gtop { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:.88rem; }
+  .gname { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:flex; align-items:center; gap:5px; }
+  .gitem > summary .gname::after { content:'\203A'; color:var(--mute); font-size:1rem; line-height:1; transition:transform .15s; flex:none; }
+  .gitem[open] > summary .gname::after { transform:rotate(90deg); }
+  .gval { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--mute); font-size:.78rem; display:inline-flex; align-items:center; gap:6px; }
+  .gdetail { background:var(--bg); border-radius:8px; padding:10px; margin:2px 0 8px; display:grid; gap:8px; }
+  .qmeta { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:.75rem; color:var(--mute); }
+  .qpace.good { color:#7ddc5a; }
+  .qpace.bad { color:var(--bad); }
+  .qbtns { display:inline-flex; gap:4px; }
+  .qbtns button { min-height:24px; padding:0 7px; border-radius:6px; font-size:.78rem; border-width:1px; }
+  .cstrip { display:grid; grid-template-columns:repeat(28,minmax(0,1fr)); gap:2px; }
+  .cstrip i { display:block; height:8px; border-radius:2px; background:var(--line); }
+  .cstrip i.hit { background:#7ddc5a; }
+  .cstrip i.miss { background:#4a2326; }
+  .cstrip i.off { background:transparent; border:1px solid var(--line); }
+  .mbars { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:3px; height:28px; align-items:end; }
+  .mbars i { display:block; width:100%; border-radius:2px 2px 0 0; background:#7ddc5a; min-height:2px; }
+  .mbars i.off { background:var(--line); opacity:.45; height:2px !important; }
+  .mlabels { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:3px; font-size:.625rem; color:var(--mute); text-align:center; margin-top:2px; }
   #dropped { border:2px solid var(--bad); color:var(--bad); white-space:pre-line; cursor:pointer; overflow-wrap:anywhere; }
   .head { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:32px; margin-bottom:8px; }
 
@@ -157,6 +209,13 @@
 </section>
 
 <div id="drift" role="alert" hidden></div>
+<section id="penalty" role="alert" hidden>
+  <div class="pen-top">
+    <span class="pen-left"><strong>Penalty active</strong> <span id="penCount" class="small"></span><span id="penSep" class="small"> · </span><span id="penReason" class="small"></span></span>
+    <span id="penProg"></span>
+  </div>
+  <div class="pbar bad"><i id="penBar"></i></div>
+</section>
 <p id="dropped" role="alert" title="Tap to dismiss" tabindex="0" hidden></p>
 
 <main id="app" hidden>
@@ -193,6 +252,27 @@
   <details id="agenda" hidden><summary>Plan for today</summary><ul></ul></details>
 </section>
 <i class="skel"></i>
+
+<section id="questSec" hidden>
+  <div class="head">
+    <h2>Quests</h2>
+    <div class="qtabs" role="tablist" aria-label="Quest view">
+      <button id="qtabToday" type="button" role="tab" aria-selected="true" aria-controls="questToday">Today</button>
+      <button id="qtabYear" type="button" role="tab" aria-selected="false" aria-controls="questYear">2027</button>
+    </div>
+  </div>
+  <div id="questToday" role="tabpanel" aria-labelledby="qtabToday">
+    <div class="qsum">
+      <div class="qmeta"><span id="questBadge"></span><span id="questPct"></span></div>
+      <div class="pbar good"><i id="dailyBar"></i></div>
+    </div>
+    <ul id="dailyList" class="dlist"></ul>
+  </div>
+  <div id="questYear" role="tabpanel" aria-labelledby="qtabYear" hidden>
+    <p id="yearDay" class="small qsub"></p>
+    <div id="goalList" class="glist"></div>
+  </div>
+</section>
 
 <section>
   <div class="head"><h2>Expenses</h2><span id="spent" class="mute"></span></div>
@@ -342,6 +422,13 @@ function inView(hits) { return hits.filter(Boolean).length > 1; }
 // presses under "Started earlier?" add up, at most 48h back from now (1 min cushion for sending)
 const back = (since, mins, now) => Math.max(0, Math.min(mins, Math.floor((since - (now - 172740000)) / 60000)));
 const focusBase = v => !!(v && !v.stale && v.base >= 1 && v.base <= 3);
+function paceText(q) {
+  if (q.delta == null) return '';
+  const fmt = v => q.unit === 'S$' ? 'S$' + Math.abs(v).toFixed(0) : Math.abs(v) + (q.unit ? ' ' + q.unit : '');
+  if (Math.abs(q.delta) < 0.01) return 'On pace';
+  if (q.type === 'max_hours' || q.type === 'spend') return fmt(q.delta) + (q.delta <= 0 ? ' under pace' : ' over pace');
+  return (q.delta > 0 ? '+' : '-') + fmt(q.delta) + (q.delta > 0 ? ' ahead' : ' behind');
+}
 
 // ---------- state ----------
 // what the server said, with taps still in the queue laid on top
@@ -356,6 +443,7 @@ function apply(j) { // every state reply from the server comes through here
   if (v.legend) LEGEND = v.legend; else v.legend = LEGEND;
   view = v; store.set('view', JSON.stringify(v));
   drift(v);
+  renderPenalty(v.penalty);
   render(optimistic(v));
 }
 
@@ -441,6 +529,7 @@ function renderNow() {
     li.append(el('span', clock(halfHour(i))), dot, el('span', b.name));
     list.append(li);
   }
+  if (s && s.penalty && s.penalty.active) renderPenalty(s.penalty);
 }
 
 async function refresh() {
@@ -531,7 +620,143 @@ function renderToday(t) {
   sel.value = t.timetable;
   recent = t.expenses;
   renderRecent();
+  renderQuests(t.quests);
+  if (t.penalty) renderPenalty(t.penalty);
   renderNow();
+}
+function renderPenalty(p) {
+  const box = $('penalty');
+  box.hidden = !(p && p.active);
+  if (box.hidden) return;
+  let done = p.doneMin || 0;
+  const s = view && optimistic(view);
+  if (s && s.since !== undefined && focusBase(s)) done = Math.min(p.targetMin, Math.max(done, Math.floor((Date.now() - Math.max(p.since, s.since)) / 60000)));
+  const reason = p.reason || 'Recovery required';
+  $('penReason').textContent = reason;
+  $('penReason').title = reason;
+  $('penCount').textContent = p.count ? '#' + p.count : '';
+  $('penProg').textContent = done + ' / ' + p.targetMin + ' min focus';
+  $('penBar').style.width = Math.min(100, Math.round(done / Math.max(1, p.targetMin) * 100)) + '%';
+}
+let questTab = 'today';
+function shortPace(it) {
+  if (it.delta == null) return '';
+  const abs = Math.abs(it.delta);
+  const fmt = v => it.unit === 'S$' ? 'S$' + v.toFixed(0) : v + (it.unit ? ' ' + it.unit : '');
+  if (abs < 0.01) return 'On pace';
+  if (it.type === 'max_hours' || it.type === 'spend') return fmt(abs) + (it.delta <= 0 ? ' under' : ' over');
+  return (it.delta > 0 ? '+' : '-') + fmt(abs);
+}
+function syncQuestTabs(hasDaily) {
+  if (!hasDaily) questTab = 'year';
+  $('qtabToday').hidden = !hasDaily;
+  $('qtabToday').setAttribute('aria-selected', String(questTab === 'today'));
+  $('qtabYear').setAttribute('aria-selected', String(questTab === 'year'));
+  $('questToday').hidden = questTab !== 'today';
+  $('questYear').hidden = questTab !== 'year';
+}
+$('qtabToday').onclick = () => { questTab = 'today'; syncQuestTabs(true); };
+$('qtabYear').onclick = () => { questTab = 'year'; syncQuestTabs(!$('qtabToday').hidden); };
+function renderQuests(q) {
+  const hasItems = !!(q && q.items && q.items.length);
+  const hasDaily = !!(q && q.daily && q.daily.total);
+  $('questSec').hidden = !hasItems;
+  if (!hasItems) return;
+  syncQuestTabs(hasDaily);
+  const qfmt = (v, unit) => unit === 'S$' ? 'S$' + Number(v).toFixed(v % 1 ? 2 : 0) : Number(v).toFixed(v % 1 ? 1 : 0) + (unit ? ' ' + unit : '');
+  const dList = $('dailyList'); dList.textContent = '';
+  const doneCnt = q.daily ? q.daily.done : 0, totalCnt = q.daily ? q.daily.total : 0;
+  const dPct = totalCnt ? Math.round(doneCnt / totalCnt * 100) : 0;
+  $('questBadge').textContent = doneCnt + ' of ' + totalCnt + (q.daily && q.daily.streak ? ' · ' + q.daily.streak + 'd streak' : '');
+  $('questPct').textContent = dPct + '%';
+  $('dailyBar').style.width = dPct + '%';
+  q.items.filter(it => it.daily != null && it.type !== 'check').forEach(it => {
+    const li = el('li', '', 'drow' + (it.breached ? ' bad' : it.hit ? ' done' : ''));
+    const cap = it.type === 'max_hours' || it.type === 'spend';
+    const mk = el('span', it.breached ? '✕' : it.hit ? '✓' : '○', 'qmark' + (it.breached ? ' bad' : it.hit ? ' hit' : ''));
+    const nm = el('span', it.name, 'qname');
+    const val = el('span', qfmt(it.cur, it.unit) + ' / ' + (cap ? '≤ ' : '') + qfmt(it.daily, it.unit), 'qval');
+    li.append(mk, nm, val);
+    dList.append(li);
+  });
+
+  const gList = $('goalList');
+  const openNames = new Set(Array.from(gList.querySelectorAll('details[open]')).map(d => d.dataset.name));
+  gList.textContent = '';
+  const hasAnyDetail = q.items.some(it => (it.recent && it.recent.length) || it.months);
+  $('yearDay').textContent = 'Day ' + q.dayOfYear + ' / ' + q.yearDays + (hasAnyDetail ? ' · tap any quest for consistency' : '');
+  const mNames = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+  q.items.forEach(it => {
+    const hasDetail = !!((it.recent && it.recent.length) || it.months);
+    const wrap = el(hasDetail ? 'details' : 'div', '', hasDetail ? 'gitem' : 'gitem gplain');
+    if (hasDetail) {
+      wrap.dataset.name = it.name;
+      if (openNames.has(it.name)) wrap.open = true;
+    }
+    const head = el(hasDetail ? 'summary' : 'div', '');
+    const top = el('div', '', 'gtop'), nm = el('span', it.name, 'gname'), right = el('span', '', 'gval');
+    const amtText = it.annual ? qfmt(it.ytd, it.unit) + ' / ' + qfmt(it.annual, it.unit) : qfmt(it.ytd, it.unit);
+    right.append(el('span', amtText));
+    const sp = shortPace(it);
+    if (sp) {
+      const pSpan = el('span', sp, 'qpace' + (it.onPace === false ? ' bad' : it.onPace ? ' good' : ''));
+      pSpan.title = paceText(it);
+      right.append(pSpan);
+    }
+    if (it.type === 'check') {
+      const btns = el('span', '', 'qbtns');
+      const minus = el('button', '−'), plus = el('button', '+1');
+      minus.type = plus.type = 'button'; minus.disabled = it.ytd <= 0;
+      minus.onclick = e => { e.stopPropagation(); post({ type: 'goal', name: it.name, delta: -1 }); };
+      plus.onclick = e => { e.stopPropagation(); post({ type: 'goal', name: it.name, delta: 1 }); };
+      btns.append(minus, plus); right.append(btns);
+    }
+    top.append(nm, right);
+    head.append(top);
+    if (it.annual > 0) {
+      const barBox = el('div', '', 'pbar' + (it.onPace === false ? ' bad' : it.onPace ? ' good' : '')), fill = el('i', '');
+      fill.style.width = Math.min(100, Math.round(it.ytd / it.annual * 100)) + '%';
+      barBox.append(fill);
+      if (it.type !== 'check') {
+        const tick = el('b', '');
+        tick.style.left = Math.round(q.paceFrac * 100) + '%';
+        tick.title = 'Expected pace';
+        barBox.append(tick);
+      }
+      head.append(barBox);
+    }
+    wrap.append(head);
+    if (hasDetail) {
+      const det = el('div', '', 'gdetail');
+      const meta = el('div', '', 'qmeta');
+      const cText = it.consistency ? it.consistency.hits + '/' + it.consistency.total + ' days · ' + Math.round(it.consistency.pct * 100) + '%' : '';
+      const fullPace = paceText(it);
+      meta.append(el('span', cText), el('span', fullPace, 'qpace' + (it.onPace === false ? ' bad' : it.onPace ? ' good' : '')));
+      det.append(meta);
+      if (it.recent && it.recent.length) {
+        const strip = el('div', '', 'cstrip');
+        it.recent.forEach(r => {
+          const cell = el('i', '', r.s === 1 ? 'hit' : r.s === 0 ? 'miss' : 'off');
+          cell.title = r.d + (r.s === -1 ? ' (unlogged)' : ': ' + qfmt(r.v, it.unit));
+          strip.append(cell);
+        });
+        det.append(strip);
+      }
+      if (it.months) {
+        const mWrap = el('div', ''), bars = el('div', '', 'mbars'), labs = el('div', '', 'mlabels');
+        it.months.forEach((pct, mi) => {
+          const b = el('i', '', pct == null ? 'off' : '');
+          if (pct != null) { b.style.height = Math.max(8, Math.round(pct * 100)) + '%'; b.title = mNames[mi] + ': ' + Math.round(pct * 100) + '%'; }
+          bars.append(b);
+          labs.append(el('span', mNames[mi]));
+        });
+        mWrap.append(bars, labs);
+        det.append(mWrap);
+      }
+      wrap.append(det);
+    }
+    gList.append(wrap);
+  });
 }
 let recent = [];
 // name over a small line, amount at the right

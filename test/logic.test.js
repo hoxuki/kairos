@@ -144,4 +144,64 @@ const plan = Array(48).fill(null); plan[0] = 0; plan[3] = 2; plan[4] = 1; plan[6
 same(daySummary(hours, plan), { efficiency: 0.5, match: 0.5 });
 same(daySummary(Array(24).fill(null), plan), { efficiency: null, match: null });
 assert.strictEqual(daySummary(hours, null).match, null);
+
+// 2027 quests, pace, consistency, and Hardcore Penalty
+const { parseGoalRows, questProgress, recoveryMinutes, evalPenalty } = m.exports;
+const goals = parseGoalRows([
+  ['QUEST', 'TYPE', 'CODES', 'DAILY', 'ANNUAL', 'UNIT', 'DONE'],
+  ['Deep Work', 'hours', '1,2,3', 5, 365 * 5, 'h', ''],
+  ['Budget', 'spend', '', 25, 365 * 25, 'S$', ''],
+  ['Zero Waste', 'max_hours', '9', 0, 100, 'h', ''],
+  ['Ship Apps', 'check', '', '', 4, 'apps', 1],
+]);
+assert.strictEqual(goals.length, 4);
+const dayObj = (iso, counts, spent, logged = true) => ({ iso, month: Number(iso.slice(5, 7)) - 1, logged, counts, spent });
+const c = (m2 = {}) => Array.from({ length: 10 }, (_, i) => m2[i] || 0);
+const qDays = [
+  dayObj('2027-01-01', c({ 1: 6 }), 20), // cleared
+  dayObj('2027-01-02', c({ 1: 5 }), 25), // cleared
+  dayObj('2027-01-03', c({ 1: 3, 9: 2 }), 30), // failed (deep work, spend, waste)
+  dayObj('2027-01-04', c({ 1: 6 }), 10), // today cleared
+];
+const qp = questProgress(goals, qDays, '2027-01-04', 365);
+assert.strictEqual(qp.dayOfYear, 4);
+assert.strictEqual(qp.items[0].ytd, 20); // 6+5+3+6
+assert.strictEqual(qp.items[0].onPace, true); // expected 20
+assert.deepStrictEqual([qp.items[0].consistency.hits, qp.items[0].consistency.total], [3, 4]);
+assert.strictEqual(qp.items[0].months[0], 0.75);
+assert.strictEqual(qp.items[0].recent.length, 4);
+assert.strictEqual(qp.items[1].ytd, 85); // 20+25+30+10
+assert.strictEqual(qp.items[1].onPace, true); // expected 100
+assert.strictEqual(qp.items[2].ytd, 2); // 2h wasted
+assert.strictEqual(qp.items[3].ytd, 1); // check goal done
+assert.deepStrictEqual([qp.daily.done, qp.daily.total, qp.daily.cleared, qp.daily.streak, qp.daily.yesterdayFailed], [3, 3, true, 1, true]);
+
+// recoveryMinutes counts focus codes (1-3) only and respects STALE_H
+assert.strictEqual(recoveryMinutes([
+  { t: D, code: 7 },
+  { t: D + 10 * MIN, code: 2 },
+  { t: D + 50 * MIN, code: 8 },
+  { t: D + 70 * MIN, code: 3 },
+], D, D + 95 * MIN), 65); // 40 min of 2 + 25 min of 3
+
+// evalPenalty: waste > 1h triggers, clears after 60m focus, does not re-trigger at same 2h
+const p0 = evalPenalty(null, { daily: { todayWasted: 2, yesterdayFailed: false, yesterdayIso: '2027-01-03' } }, [], D, 10, '2027-01-04');
+assert.strictEqual(p0.changed, 'start');
+assert.strictEqual(p0.state.active, true);
+assert.strictEqual(p0.state.count, 1);
+const p1 = evalPenalty(p0.state, null, [{ t: D, code: 2 }], D + 30 * MIN, 10, '2027-01-04');
+assert.strictEqual(p1.changed, null);
+assert.strictEqual(p1.doneMin, 30);
+const p2 = evalPenalty(p0.state, null, [{ t: D, code: 2 }], D + 60 * MIN, 11, '2027-01-04');
+assert.strictEqual(p2.changed, 'clear');
+assert.strictEqual(p2.state.active, false);
+const p3 = evalPenalty(p2.state, { daily: { todayWasted: 2, yesterdayFailed: false, yesterdayIso: '2027-01-03' } }, [], D + 61 * MIN, 11, '2027-01-04');
+assert.strictEqual(p3.changed, null); // already handled 2h today
+// missed yesterday triggers once local hour >= 6
+const p4 = evalPenalty(null, { daily: { todayWasted: 0, yesterdayFailed: true, yesterdayIso: '2027-01-03' } }, [], D, 5, '2027-01-04');
+assert.strictEqual(p4.changed, null);
+const p5 = evalPenalty(null, { daily: { todayWasted: 0, yesterdayFailed: true, yesterdayIso: '2027-01-03' } }, [], D, 6, '2027-01-04');
+assert.strictEqual(p5.changed, 'start');
+assert.ok(/Missed Daily Quest/.test(p5.state.reason));
+
 console.log('all tests passed');

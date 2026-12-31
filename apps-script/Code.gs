@@ -28,6 +28,22 @@ var PLAN_WORDS = [ // timetable label -> legend code; whole words, first match w
 var TIME_SHEET = 'TIME TRACKER', EXP_SHEET = 'EXPENDATURE TRACKER', LOG_SHEET = 'LOG'; // must match your tab names exactly
 var LEDGER_SHEET = 'EXPENSE LOG'; // created automatically
 var DASH_SHEET = 'DASHBOARD'; // optional; formulas only
+var GOALS_SHEET = 'GOALS'; // optional; created by setupGoals() or setupYear()
+var PENALTY_WASTE_H = 1; // trigger Penalty when Wasted hours today exceed this (2+ h)
+var PENALTY_RECOVERY_MIN = 60; // minutes of focus work (codes 1-3) required to clear Penalty
+var DEFAULT_GOALS = [ // 2027 vision board quests; edit freely in the GOALS tab
+  ['MIT AeroAstro & Study', 'hours', '1,2', 4, 1400, 'h', ''],
+  ['RoboMaster & Robotics', 'hours', '3', 1, 400, 'h', ''],
+  ['Solo Hyrox Training', 'hours', '4', 1, 300, 'h', ''],
+  ['Sleep Discipline', 'hours', '0', 7, 2555, 'h', ''],
+  ['Faith & Quiet Time', 'hours', '5', 1, 250, 'h', ''],
+  ['Time with YiTing', 'hours', '6', '', 365, 'h', ''],
+  ['Daily Budget', 'spend', '', 25, 9000, 'S$', ''],
+  ['Zero Wasted Time', 'max_hours', '9', 0, 100, 'h', ''],
+  ['Solo Hyrox Race', 'check', '', '', 1, '', 0],
+  ['UREX / UROP Research', 'check', '', '', 4, '', 0],
+  ['Global Internship', 'check', '', '', 1, '', 0]
+];
 var DBS_SENDERS = ['ibanking.alert@dbs.com', 'paylah.alert@dbs.com']; // check the From: address of a DBS alert in your inbox and fix if different
 var GRAB_SENDER = 'no-reply@grab.com'; // e-receipts
 var DBS_LABEL = 'kairos-logged';
@@ -203,6 +219,157 @@ function daySummary(hours, plan) {
   return { efficiency: waking ? good / waking : null, match: filled ? hit / filled : null };
 }
 
+function _isoShift(iso, deltaDays) {
+  var d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + deltaDays);
+  return d.toISOString().slice(0, 10);
+}
+
+// Parses GOALS sheet rows (including header row 0) into normalized goal objects.
+function parseGoalRows(rows) {
+  var out = [];
+  for (var i = 1; rows && i < rows.length; i++) {
+    var r = rows[i], name = String(r[0] == null ? '' : r[0]).trim();
+    var type = String(r[1] == null ? '' : r[1]).trim().toLowerCase();
+    if (!name || ['hours', 'max_hours', 'spend', 'check'].indexOf(type) < 0) continue;
+    var codes = String(r[2] == null ? '' : r[2]).split(',').map(function (s) { return s.trim(); }).filter(String).map(Number)
+      .filter(function (c) { return c % 1 === 0 && c >= 0 && c <= 9; });
+    var daily = r[3] === '' || r[3] == null || isNaN(Number(r[3])) ? null : Number(r[3]);
+    var annual = r[4] === '' || r[4] == null || isNaN(Number(r[4])) ? null : Number(r[4]);
+    var unit = String(r[5] == null ? '' : r[5]).trim() || (type === 'spend' ? 'S$' : type === 'check' ? '' : 'h');
+    var done = r[6] === '' || r[6] == null || isNaN(Number(r[6])) ? 0 : Number(r[6]);
+    out.push({ row: i + 1, name: name, type: type, codes: codes, daily: daily, annual: annual, unit: unit, done: done });
+  }
+  return out;
+}
+
+// Evaluates daily targets, annual pace, 28-day consistency strip, and 12-month consistency rates.
+// days: [{ iso, month (0..11), logged, counts (len 10), spent }] sorted ascending up to todayIso.
+function questProgress(goals, days, todayIso, yearDays) {
+  var y = Number(todayIso.slice(0, 4));
+  var m0 = Number(todayIso.slice(5, 7)) - 1, d0 = Number(todayIso.slice(8, 10));
+  yearDays = yearDays || (((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 366 : 365);
+  var dayOfYear = Math.round((Date.UTC(y, m0, d0) - Date.UTC(y, 0, 1)) / 86400000) + 1;
+  var paceFrac = Math.min(1, Math.max(0, dayOfYear / yearDays));
+  var byIso = {}, upToToday = [];
+  (days || []).forEach(function (d) {
+    if (d.iso <= todayIso) { byIso[d.iso] = d; upToToday.push(d); }
+  });
+  var todayDay = byIso[todayIso] || { iso: todayIso, month: m0, logged: false, counts: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], spent: 0 };
+  var yesterdayIso = _isoShift(todayIso, -1), yesterdayDay = byIso[yesterdayIso] || null;
+  var valOf = function (g, d) {
+    if (g.type === 'spend') return _round(d.spent || 0);
+    if (g.type === 'check') return g.done;
+    var sum = 0;
+    for (var i = 0; i < g.codes.length; i++) sum += (d.counts && d.counts[g.codes[i]]) || 0;
+    return sum;
+  };
+  var isCap = function (g) { return g.type === 'max_hours' || g.type === 'spend'; };
+  var hitOf = function (g, v) { return isCap(g) ? v <= g.daily : v >= g.daily; };
+  var tracked = function (g, d) { return g.type === 'spend' ? (d.logged || d.spent > 0) : !!d.logged; };
+  var dailyGoals = goals.filter(function (g) { return g.daily != null && g.type !== 'check'; });
+  var dayCleared = function (d) {
+    return dailyGoals.every(function (g) { return hitOf(g, valOf(g, d)); });
+  };
+  var windowStart = _isoShift(todayIso, -27);
+  var items = goals.map(function (g) {
+    var cap = isCap(g), cur = valOf(g, todayDay), ytd = g.type === 'check' ? g.done : 0;
+    var hits = 0, total = 0, monthHit = new Array(12).fill(0), monthTot = new Array(12).fill(0);
+    if (g.type !== 'check') {
+      upToToday.forEach(function (d) {
+        var v = valOf(g, d);
+        ytd += v;
+        if (g.daily == null || !tracked(g, d)) return;
+        var hit = hitOf(g, v);
+        // Count past logged days plus today only once settled (hit for targets, breached for caps)
+        if (d.iso < todayIso || (cap ? !hit : hit)) {
+          total++;
+          monthTot[d.month]++;
+          if (hit) { hits++; monthHit[d.month]++; }
+        }
+      });
+    }
+    ytd = _round(ytd);
+    var expected = g.annual > 0 ? _round(g.annual * paceFrac) : null;
+    var delta = expected != null ? _round(ytd - expected) : null;
+    var onPace = expected != null ? (cap ? ytd <= expected : ytd >= expected) : null;
+    var recent = [];
+    if (g.daily != null && g.type !== 'check') {
+      for (var k = 0; k < 28; k++) {
+        var iso = _isoShift(windowStart, k);
+        if (iso.slice(0, 4) !== todayIso.slice(0, 4)) continue;
+        var rd = byIso[iso];
+        if (!rd || !tracked(g, rd)) recent.push({ d: iso, v: 0, s: -1 });
+        else {
+          var rv = valOf(g, rd), rh = hitOf(g, rv);
+          recent.push({ d: iso, v: rv, s: rh ? 1 : 0 });
+        }
+      }
+    }
+    var months = g.daily != null && g.type !== 'check' ? monthTot.map(function (t, mi) { return t ? _round(monthHit[mi] / t) : null; }) : null;
+    var todayHit = g.daily != null && g.type !== 'check' ? hitOf(g, cur) : null;
+    return {
+      name: g.name, type: g.type, daily: g.daily, annual: g.annual, unit: g.unit,
+      cur: cur, ytd: ytd, expected: expected, delta: delta, onPace: onPace,
+      hit: todayHit, breached: cap && g.daily != null && cur > g.daily,
+      consistency: total ? { hits: hits, total: total, pct: hits / total } : null,
+      recent: recent, months: months
+    };
+  });
+  var dailyDone = dailyGoals.filter(function (g) { return hitOf(g, valOf(g, todayDay)); }).length;
+  var todayCleared = dailyGoals.length > 0 && dailyDone === dailyGoals.length;
+  var streak = 0, cursor = yesterdayIso;
+  while (dailyGoals.length && byIso[cursor] && byIso[cursor].logged && dayCleared(byIso[cursor])) {
+    streak++;
+    cursor = _isoShift(cursor, -1);
+  }
+  if (todayCleared) streak++;
+  var yesterdayFailed = dailyGoals.length > 0 && !!yesterdayDay && !!yesterdayDay.logged && !dayCleared(yesterdayDay);
+  return {
+    items: items,
+    daily: { done: dailyDone, total: dailyGoals.length, cleared: todayCleared, streak: streak, yesterdayFailed: yesterdayFailed, yesterdayIso: yesterdayIso, todayWasted: (todayDay.counts && todayDay.counts[9]) || 0 },
+    dayOfYear: dayOfYear, yearDays: yearDays, paceFrac: paceFrac
+  };
+}
+
+// Minutes of focus work (codes in FOCUS) logged between sinceMs and nowMs.
+function recoveryMinutes(events, sinceMs, nowMs) {
+  var H = 3600000, ms = 0, pts = events || [];
+  for (var i = 0; i < pts.length; i++) {
+    if (FOCUS.indexOf(pts[i].code) < 0) continue;
+    var a = Math.max(pts[i].t, sinceMs);
+    var b = Math.min(i + 1 < pts.length ? pts[i + 1].t : Infinity, pts[i].t + STALE_H * H, nowMs);
+    if (b > a) ms += b - a;
+  }
+  return Math.floor(ms / 60000);
+}
+
+// Pure state machine for Hardcore Penalty & Focus Recovery.
+function evalPenalty(penalty, quests, events, nowMs, localHour, todayIso) {
+  var p = Object.assign({ active: false, reason: '', since: 0, targetMin: PENALTY_RECOVERY_MIN, count: 0, lastMissDay: '', lastWasteDay: '', lastWasteH: 0 }, penalty || {});
+  if (p.active) {
+    var doneMin = recoveryMinutes(events, p.since, nowMs);
+    if (doneMin >= p.targetMin) return { state: Object.assign({}, p, { active: false, clearedAt: nowMs }), doneMin: p.targetMin, changed: 'clear' };
+    return { state: p, doneMin: doneMin, changed: null };
+  }
+  if (quests && quests.daily) {
+    var wasted = quests.daily.todayWasted || 0;
+    if (wasted > PENALTY_WASTE_H && (p.lastWasteDay !== todayIso || wasted > p.lastWasteH)) {
+      return {
+        state: Object.assign({}, p, { active: true, reason: wasted + ' h wasted today', since: nowMs, lastWasteDay: todayIso, lastWasteH: wasted, count: p.count + 1 }),
+        doneMin: 0, changed: 'start'
+      };
+    }
+    if (quests.daily.yesterdayFailed && localHour >= 6 && p.lastMissDay !== quests.daily.yesterdayIso) {
+      return {
+        state: Object.assign({}, p, { active: true, reason: 'Missed Daily Quest (' + quests.daily.yesterdayIso + ')', since: nowMs, lastMissDay: quests.daily.yesterdayIso, count: p.count + 1 }),
+        doneMin: 0, changed: 'start'
+      };
+    }
+  }
+  return { state: p, doneMin: 0, changed: null };
+}
+
 // ---------- Apps Script glue ----------
 function _props() { return PropertiesService.getScriptProperties(); }
 function _load(raw) {
@@ -222,10 +389,53 @@ function _sheet(name) {
 }
 function _str(v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; }
 function _out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
-function _view(s) {
+function _penaltyRaw(raw) {
+  try { return raw ? JSON.parse(raw) : { active: false, reason: '', since: 0, targetMin: PENALTY_RECOVERY_MIN, count: 0, lastMissDay: '', lastWasteDay: '', lastWasteH: 0 }; }
+  catch (x) { return { active: false, reason: '', since: 0, targetMin: PENALTY_RECOVERY_MIN, count: 0, lastMissDay: '', lastWasteDay: '', lastWasteH: 0 }; }
+}
+function _penaltyPublic(p, doneMin) {
+  return { active: !!p.active, reason: p.reason || '', since: p.since || 0, doneMin: doneMin || 0, targetMin: p.targetMin || PENALTY_RECOVERY_MIN, count: p.count || 0 };
+}
+function _notifyPenalty(started, p, props) {
+  props = props || _props().getProperties();
+  var url = started ? props.PENALTY_WEBHOOK : (props.PENALTY_CLEAR_WEBHOOK || props.PENALTY_WEBHOOK);
+  if (url) {
+    try {
+      UrlFetchApp.fetch(url, {
+        method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+        payload: JSON.stringify(started
+          ? { event: 'penalty_start', active: true, reason: p.reason, targetMin: p.targetMin, count: p.count, at: p.since }
+          : { event: 'penalty_clear', active: false, reason: p.reason, count: p.count, at: p.clearedAt || Date.now() })
+      });
+    } catch (x) { console.error('penalty webhook failed: ' + x); }
+  }
+  if (started && props.PENALTY_EMAIL) {
+    try {
+      GmailApp.sendEmail(props.PENALTY_EMAIL, 'KAIROS Penalty Triggered',
+        'Reason: ' + p.reason + '\nRecovery required: ' + (p.targetMin || PENALTY_RECOVERY_MIN) + ' min focus (codes 1-3).');
+    } catch (x) { console.error('penalty email failed: ' + x); }
+  }
+}
+function _syncPenalty(props, events, quests, nowMs) {
+  var cur = _penaltyRaw(props.PENALTY), tz = _tz(), d = new Date(nowMs);
+  var todayIso = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+  var localHour = Number(Utilities.formatDate(d, tz, 'H'));
+  var evs = events || (cur.active ? _events(cur.since) : []);
+  var res = evalPenalty(cur, quests, evs, nowMs, localHour, todayIso);
+  if (res.changed) {
+    var raw = JSON.stringify(res.state);
+    _props().setProperty('PENALTY', raw);
+    props.PENALTY = raw;
+    _notifyPenalty(res.changed === 'start', res.state, props);
+  }
+  return _penaltyPublic(res.state, res.doneMin);
+}
+function _view(s, penalty) {
   var e = _eff(s);
-  return { ok: true, base: s.base, override: s.override, effective: e, label: LEGEND[e], legend: LEGEND, since: s.since || s.baseT,
+  var out = { ok: true, base: s.base, override: s.override, effective: e, label: LEGEND[e], legend: LEGEND, since: s.since || s.baseT,
     stale: !(Date.now() - s.baseT < STALE_H * 3600000) };
+  if (penalty) out.penalty = penalty;
+  return out;
 }
 function _authed(t) { var k = _props().getProperty('TOKEN'); return !!k && t === k; }
 function _retry(x) { console.error(x); return { ok: false, error: String((x && x.message) || x), retry: true }; }
@@ -235,8 +445,13 @@ function doGet(e) {
   try {
     var props = _props().getProperties();
     if (!props.TOKEN || p.token !== props.TOKEN) return _out({ ok: false, error: 'unauthorized' });
-    var v = _view(_load(props.STATE || null));
-    if (p.today === '1') v.today = _today(props.TIMETABLE || '');
+    var pen = _penaltyRaw(props.PENALTY);
+    var penPub = _penaltyPublic(pen, pen.active ? recoveryMinutes(_events(pen.since), pen.since, Date.now()) : 0);
+    var v = _view(_load(props.STATE || null), penPub);
+    if (p.today === '1') {
+      v.today = _today(props.TIMETABLE || '');
+      if (v.today.penalty) v.penalty = v.today.penalty;
+    }
     return _out(v);
   } catch (x) { return _out(_retry(x)); }
 }
@@ -253,7 +468,7 @@ function doPost(e) {
     var res = _handle(d, props);
     lock.releaseLock(); locked = false;
     // saves the page a second request; the change is stored by now, so a failure here must not look like a failed save
-    if (res.ok && d.today === true) try { res.today = _today(props.TIMETABLE || ''); } catch (x) { console.error(x); }
+    if (res.ok && d.today === true) try { res.today = _today(props.TIMETABLE || ''); if (res.today.penalty) res.penalty = res.today.penalty; } catch (x) { console.error(x); }
     return _out(res);
   } catch (x) {
     return _out(_retry(x));
@@ -297,6 +512,18 @@ function _handle(d, props) {
     if (props) props.TIMETABLE = name;
     return _view(s);
   }
+  if (d.type === 'goal') {
+    var gsh = _ss().getSheetByName(GOALS_SHEET);
+    if (!gsh) return bad('no goals tab');
+    var gname = _str(d.name, 100), delta = Number(d.delta);
+    if (!gname || !isFinite(delta) || delta % 1 !== 0) return bad('bad goal update');
+    var grow = parseGoalRows(gsh.getDataRange().getValues()).filter(function (g) { return g.type === 'check' && g.name === gname; })[0];
+    if (!grow) return bad('no such goal');
+    var nextDone = Math.max(0, grow.done + delta);
+    gsh.getRange(grow.row, 7).setValue(nextDone);
+    SpreadsheetApp.flush();
+    return _view(s);
+  }
 
   var ev;
   if (d.type === 'set') {
@@ -329,7 +556,11 @@ function _handle(d, props) {
   _log(n, ev.type, '', now);
   SpreadsheetApp.flush();
   _save(n);
-  return _view(n);
+  var penAfter = null;
+  if (props && (_ss().getSheetByName(GOALS_SHEET) || _penaltyRaw(props.PENALTY).active)) {
+    try { penAfter = _syncPenalty(props, null, _questsSnapshot(now), now); } catch (x) { console.error(x); }
+  }
+  return _view(n, penAfter);
 }
 
 function _logSheet() {
@@ -570,14 +801,23 @@ function tick() {
     _fill(now - 86400000, ev ? [ev] : [], events);
     if (ev) _log({ base: ev.code, override: null }, 'set', 'auto', ev.t);
     SpreadsheetApp.flush();
-    if (ev && events[events.length - 1].t < ev.t) _save(applyEvent(_load(props.STATE || null), ev)); // else you were up before this ran: history only
+    if (ev && events[events.length - 1].t < ev.t) {
+      var ns = applyEvent(_load(props.STATE || null), ev);
+      _save(ns); props.STATE = JSON.stringify(ns);
+    } // else you were up before this ran: history only
+    if (_ss().getSheetByName(GOALS_SHEET) || _penaltyRaw(props.PENALTY).active) {
+      try {
+        var pevs = ev ? events.concat([ev]).sort(function (a, b) { return a.t - b.t; }) : events;
+        _syncPenalty(props, pevs, _questsSnapshot(now), now);
+      } catch (x) { console.error(x); }
+    }
   } finally { lock.releaseLock(); }
 }
 
 // ---------- timetable and today ----------
 // remembered for 10 minutes while the tabs stay the same: looking into every tab is slow
 function _timetables() {
-  var own = [TIME_SHEET, EXP_SHEET, LOG_SHEET, LEDGER_SHEET, DASH_SHEET], cache = CacheService.getScriptCache();
+  var own = [TIME_SHEET, EXP_SHEET, LOG_SHEET, LEDGER_SHEET, DASH_SHEET, GOALS_SHEET], cache = CacheService.getScriptCache();
   var tabs = _ss().getSheets(), all = tabs.map(function (sh) { return sh.getName(); }), hit = JSON.parse(cache.get('TABS') || '{}');
   if (String(hit.all) === String(all)) return hit.names;
   var names = all.filter(function (n, i) { return own.indexOf(n) < 0 && String(tabs[i].getRange('B1').getDisplayValue()).trim().toUpperCase() === 'MONDAY'; });
@@ -626,16 +866,90 @@ function _plan(name, dow) {
   return times.length ? { codes: planDay(times, labels), labels: _halfHours(times, labels, '') } : null;
 }
 
+function _clearQHist() {
+  try { CacheService.getScriptCache().remove('QHIST_' + Utilities.formatDate(new Date(), _tz(), 'yyyy-MM-dd')); } catch (x) {}
+}
+
+function _parseTimeRow(vals) {
+  var counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], logged = false;
+  for (var h = 0; h < 24; h++) {
+    var v = vals[h];
+    if (String(v == null ? '' : v).trim() === '' || typeof v === 'boolean') continue;
+    var c = Number(v);
+    if (LEGEND[c]) { counts[c]++; logged = true; }
+  }
+  return { counts: counts, logged: logged };
+}
+
+function _parseExpRow(vals) {
+  var s = 0;
+  for (var i = 0; i < 6; i++) s += Number(vals[i]) || 0;
+  return _round(s);
+}
+
+function _readGoals() {
+  var sh = _ss().getSheetByName(GOALS_SHEET);
+  return sh ? parseGoalRows(sh.getDataRange().getValues()) : [];
+}
+
+function _questsSnapshot(nowMs, timeRow, expRow) {
+  var goals = _readGoals();
+  if (!goals.length) return null;
+  var tz = _tz(), now = new Date(nowMs), todayIso = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  var year = todayIso.slice(0, 4), cache = CacheService.getScriptCache(), ckey = 'QHIST_' + todayIso;
+  var hist = null;
+  try { var hit = cache.get(ckey); if (hit) hist = JSON.parse(hit); } catch (x) {}
+  if (!hist) {
+    var byIso = {}, tSh = _sheet(TIME_SHEET), eSh = _sheet(EXP_SHEET);
+    var tLast = Math.min(tSh.getMaxRows() - 1, 366), eLast = Math.min(eSh.getMaxRows() - 1, 366);
+    var tVals = tLast > 0 ? tSh.getRange(2, 1, tLast, 25).getValues() : [];
+    tVals.forEach(function (r) {
+      if (!(r[0] instanceof Date)) return;
+      var iso = Utilities.formatDate(r[0], tz, 'yyyy-MM-dd');
+      if (iso.slice(0, 4) !== year || iso >= todayIso) return;
+      var tr = _parseTimeRow(r.slice(1));
+      byIso[iso] = { iso: iso, month: Number(iso.slice(5, 7)) - 1, logged: tr.logged, counts: tr.counts, spent: 0 };
+    });
+    var eVals = eLast > 0 ? eSh.getRange(2, 1, eLast, 7).getValues() : [];
+    eVals.forEach(function (r) {
+      if (!(r[0] instanceof Date)) return;
+      var iso = Utilities.formatDate(r[0], tz, 'yyyy-MM-dd');
+      if (iso.slice(0, 4) !== year || iso >= todayIso) return;
+      var sp = _parseExpRow(r.slice(1));
+      if (!byIso[iso]) byIso[iso] = { iso: iso, month: Number(iso.slice(5, 7)) - 1, logged: false, counts: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], spent: 0 };
+      byIso[iso].spent = sp;
+    });
+    hist = Object.keys(byIso).sort().map(function (k) { return byIso[k]; });
+    try { cache.put(ckey, JSON.stringify(hist), 600); } catch (x) {}
+  }
+  var tToday = timeRow ? _parseTimeRow(timeRow) : (function () { var td = _day(_sheet(TIME_SHEET), now, 25); return td ? _parseTimeRow(td.values.slice(1)) : { counts: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], logged: false }; })();
+  var eToday = expRow ? _parseExpRow(expRow) : (function () { var ed = _day(_sheet(EXP_SHEET), now, 7); return ed ? _parseExpRow(ed.values.slice(1)) : 0; })();
+  var days = hist.concat([{ iso: todayIso, month: Number(todayIso.slice(5, 7)) - 1, logged: tToday.logged, counts: tToday.counts, spent: eToday }]);
+  var yn = Number(year), yDays = ((yn % 4 === 0 && yn % 100 !== 0) || yn % 400 === 0) ? 366 : 365;
+  return questProgress(goals, days, todayIso, yDays);
+}
+
 function _today(name) {
   var now = new Date(), time = _day(_sheet(TIME_SHEET), now, 25), exp = _day(_sheet(EXP_SHEET), now, 7);
-  var hours = (time ? time.values.slice(1) : new Array(24).fill('')).map(function (v) {
+  var timeRow = time ? time.values.slice(1) : new Array(24).fill('');
+  var expRow = exp ? exp.values.slice(1) : new Array(6).fill('');
+  var hours = timeRow.map(function (v) {
     return String(v).trim() === '' || typeof v === 'boolean' || !LEGEND[Number(v)] ? null : Number(v);
   });
   var names = _timetables();
   if (names.indexOf(name) < 0) name = '';
   var plan = (name && _planToday(name)) || { codes: null, labels: null }, sum = daySummary(hours, plan.codes);
-  var spent = exp ? exp.values.slice(1).reduce(function (a, v) { return a + (Number(v) || 0); }, 0) : 0;
+  var spent = _parseExpRow(expRow);
+  var quests = null, penalty = null;
+  if (_ss().getSheetByName(GOALS_SHEET) || _penaltyRaw(_props().getProperty('PENALTY')).active) {
+    try {
+      quests = _questsSnapshot(now.getTime(), timeRow, expRow);
+      var props = _props().getProperties(), pen = _penaltyRaw(props.PENALTY);
+      penalty = _penaltyPublic(pen, pen.active ? recoveryMinutes(_events(pen.since), pen.since, now.getTime()) : 0);
+    } catch (x) { console.error(x); }
+  }
   return { hours: hours, efficiency: sum.efficiency, match: sum.match, spent: _round(spent), plan: plan.codes, labels: plan.labels, timetables: names, timetable: name,
+    quests: quests, penalty: penalty,
     expenses: _ledgerRows(100).sort(function (a, b) { return b.t - a.t; }).slice(0, 5).map(function (r) { // emails can arrive late, so not by row
       return { id: r.id, time: r.t, amount: r.amount, category: r.category, merchant: r.merchant, status: r.status, original: r.original };
     }) };
@@ -704,6 +1018,23 @@ function applyColours() {
   try { _applyColours(); SpreadsheetApp.flush(); } finally { lock.releaseLock(); }
 }
 
+function _ensureGoals() {
+  var ss = _ss(), sh = ss.getSheetByName(GOALS_SHEET);
+  if (sh) return false;
+  sh = ss.insertSheet(GOALS_SHEET);
+  sh.getRange(1, 1, 1, 7).setNumberFormat('@').setFontWeight('bold').setValues([['QUEST', 'TYPE', 'CODES', 'DAILY', 'ANNUAL', 'UNIT', 'DONE']]);
+  sh.getRange(2, 1, DEFAULT_GOALS.length, 7).setValues(DEFAULT_GOALS);
+  sh.setFrozenRows(1);
+  return true;
+}
+
+// Creates the GOALS tab with starter 2027 quests without touching existing data.
+function setupGoals() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { _ensureGoals(); SpreadsheetApp.flush(); } finally { lock.releaseLock(); }
+}
+
 function setupYear(year) {
   year = year || new Date().getFullYear();
   try { importDbsEmails(); } catch (e) { console.error('import before reset failed: ' + e); } // late December alerts
@@ -715,6 +1046,7 @@ function setupYear(year) {
     _ensureTab(TIME_SHEET, ['DATE'].concat(hours, ['NOTES', 'LEGEND', '']));
     if (_ensureTab(EXP_SHEET, ['DATE'].concat(CATEGORIES, ['TOTAL', 'NOTES'])))
       _sheet(EXP_SHEET).getRange(2, 8, 366, 1).setFormulaR1C1('=IF(COUNT(RC[-6]:RC[-1]),SUM(RC[-6]:RC[-1]),"")');
+    _ensureGoals();
     _archive(year);
     SpreadsheetApp.flush();
     var n = ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0) ? 366 : 365;
@@ -731,8 +1063,10 @@ function setupYear(year) {
     x.getRange(2, 2, x.getMaxRows() - 1, 6).clearContent();  // B:G
     x.getRange(2, 9, x.getMaxRows() - 1, 1).clearContent();  // I
     _applyColours();
+    _clearQHist();
   } finally { lock.releaseLock(); }
 }
 
 if (typeof module !== 'undefined') module.exports = { applyEvent: applyEvent, hourCodes: hourCodes, parseMoney: parseMoney, parseDbsAlert: parseDbsAlert, parseGrabReceipt: parseGrabReceipt,
-  categorize: _categorize, merchantKey: _merchantKey, contextCategory: _contextCategory, eventTime: eventTime, planCode: planCode, planDay: planDay, missedTap: missedTap, daySummary: daySummary, LEGEND: LEGEND, COLORS: COLORS, tint: _tint };
+  categorize: _categorize, merchantKey: _merchantKey, contextCategory: _contextCategory, eventTime: eventTime, planCode: planCode, planDay: planDay, missedTap: missedTap, daySummary: daySummary,
+  parseGoalRows: parseGoalRows, questProgress: questProgress, recoveryMinutes: recoveryMinutes, evalPenalty: evalPenalty, LEGEND: LEGEND, COLORS: COLORS, tint: _tint };
