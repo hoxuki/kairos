@@ -153,15 +153,18 @@ const goals = parseGoalRows([
   ['Budget', 'spend', '', 25, 365 * 25, 'S$', ''],
   ['Zero Waste', 'max_hours', '9', 0, 100, 'h', ''],
   ['Ship Apps', 'check', '', '', 4, 'apps', 1],
+  ['Water Consumption', 'count', '', 8, 2920, 'cups', ''],
+  ['Daily Reading (1/mo)', 'count', '', 1, 365, 'd', ''],
 ]);
-assert.strictEqual(goals.length, 4);
-const dayObj = (iso, counts, spent, logged = true) => ({ iso, month: Number(iso.slice(5, 7)) - 1, logged, counts, spent });
+assert.strictEqual(goals.length, 6);
+assert.strictEqual(goals[4].type, 'count');
+const dayObj = (iso, counts, spent, logged = true, habits = {}) => ({ iso, month: Number(iso.slice(5, 7)) - 1, logged, counts, spent, habits });
 const c = (m2 = {}) => Array.from({ length: 10 }, (_, i) => m2[i] || 0);
 const qDays = [
-  dayObj('2027-01-01', c({ 1: 6 }), 20), // cleared
-  dayObj('2027-01-02', c({ 1: 5 }), 25), // cleared
-  dayObj('2027-01-03', c({ 1: 3, 9: 2 }), 30), // failed (deep work, spend, waste)
-  dayObj('2027-01-04', c({ 1: 6 }), 10), // today cleared
+  dayObj('2027-01-01', c({ 1: 6 }), 20, true, { 'Water Consumption': 8, 'Daily Reading (1/mo)': 1 }), // cleared
+  dayObj('2027-01-02', c({ 1: 5 }), 25, true, { 'Water Consumption': 9, 'Daily Reading (1/mo)': 1 }), // cleared
+  dayObj('2027-01-03', c({ 1: 3, 9: 2 }), 30, true, { 'Water Consumption': 4, 'Daily Reading (1/mo)': 0 }), // failed
+  dayObj('2027-01-04', c({ 1: 6 }), 10, true, { 'Water Consumption': 8, 'Daily Reading (1/mo)': 1 }), // today cleared
 ];
 const qp = questProgress(goals, qDays, '2027-01-04', 365);
 assert.strictEqual(qp.dayOfYear, 4);
@@ -174,7 +177,13 @@ assert.strictEqual(qp.items[1].ytd, 85); // 20+25+30+10
 assert.strictEqual(qp.items[1].onPace, true); // expected 100
 assert.strictEqual(qp.items[2].ytd, 2); // 2h wasted
 assert.strictEqual(qp.items[3].ytd, 1); // check goal done
-assert.deepStrictEqual([qp.daily.done, qp.daily.total, qp.daily.cleared, qp.daily.streak, qp.daily.yesterdayFailed], [3, 3, true, 1, true]);
+assert.strictEqual(qp.items[4].cur, 8);
+assert.strictEqual(qp.items[4].ytd, 29); // 8+9+4+8
+assert.strictEqual(qp.items[4].hit, true);
+assert.deepStrictEqual([qp.items[4].consistency.hits, qp.items[4].consistency.total], [3, 4]);
+assert.strictEqual(qp.items[5].ytd, 3); // 1+1+0+1
+assert.strictEqual(qp.items[5].hit, true);
+assert.deepStrictEqual([qp.daily.done, qp.daily.total, qp.daily.cleared, qp.daily.streak, qp.daily.yesterdayFailed], [5, 5, true, 1, true]);
 
 // recoveryMinutes counts focus codes (1-3) only and respects STALE_H
 assert.strictEqual(recoveryMinutes([

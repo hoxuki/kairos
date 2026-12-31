@@ -49,13 +49,15 @@
   .dlist { list-style:none; margin:0; padding:0; }
   .drow { display:flex; align-items:center; gap:8px; padding:7px 0; border-top:1px solid var(--line); font-size:.88rem; }
   .drow:first-child { border-top:0; }
-  .drow.done { opacity:.68; }
+  .drow.done > .qmark, .drow.done > .qname { opacity:.68; }
   .drow .qmark { flex:none; width:14px; text-align:center; font-weight:700; color:var(--mute); }
   .drow .qmark.hit { color:#7ddc5a; }
   .drow .qmark.bad { color:var(--bad); }
   .drow .qname { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .drow .qval { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--mute); font-size:.8rem; }
+  .drow .qval { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--mute); font-size:.8rem; display:inline-flex; align-items:center; gap:6px; }
   .drow.bad .qval { color:var(--bad); }
+  .drow .qcheck { min-height:24px; padding:0 8px; border-radius:6px; font-size:.76rem; border-width:1px; background:var(--bg); color:var(--fg); }
+  .drow .qcheck.on { border-color:#7ddc5a; color:#7ddc5a; }
   .glist { display:grid; }
   .gitem { border-top:1px solid var(--line); }
   .gitem:first-child { border-top:0; }
@@ -675,7 +677,24 @@ function renderQuests(q) {
     const cap = it.type === 'max_hours' || it.type === 'spend';
     const mk = el('span', it.breached ? '✕' : it.hit ? '✓' : '○', 'qmark' + (it.breached ? ' bad' : it.hit ? ' hit' : ''));
     const nm = el('span', it.name, 'qname');
-    const val = el('span', qfmt(it.cur, it.unit) + ' / ' + (cap ? '≤ ' : '') + qfmt(it.daily, it.unit), 'qval');
+    const val = el('span', '', 'qval');
+    if (it.type === 'count' && it.daily === 1) {
+      const done = it.cur >= 1;
+      const btn = el('button', done ? 'Done' : 'Mark', 'qcheck' + (done ? ' on' : ''));
+      btn.type = 'button';
+      btn.onclick = () => post({ type: 'goal', name: it.name, delta: done ? -1 : 1 });
+      val.append(btn);
+    } else if (it.type === 'count' && it.daily > 1) {
+      val.append(el('span', qfmt(it.cur, it.unit) + ' / ' + qfmt(it.daily, it.unit)));
+      const btns = el('span', '', 'qbtns');
+      const minus = el('button', '−'), plus = el('button', '+1');
+      minus.type = plus.type = 'button'; minus.disabled = it.cur <= 0;
+      minus.onclick = () => post({ type: 'goal', name: it.name, delta: -1 });
+      plus.onclick = () => post({ type: 'goal', name: it.name, delta: 1 });
+      btns.append(minus, plus); val.append(btns);
+    } else {
+      val.textContent = qfmt(it.cur, it.unit) + ' / ' + (cap ? '≤ ' : '') + qfmt(it.daily, it.unit);
+    }
     li.append(mk, nm, val);
     dList.append(li);
   });

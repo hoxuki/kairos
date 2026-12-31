@@ -379,10 +379,10 @@ It worked if `A7:A18` shows the twelve months of the year and no cell shows an e
 
 ## 2027 Quests and Penalties
 
-1. Run `setupGoals` in the Apps Script toolbar (or `setupYear`, which calls it automatically) to create the `GOALS` tab with starter quests. It never overwrites an existing `GOALS` tab.
-2. Edit the rows in `GOALS` freely to match your 2027 targets (`TYPE`: `hours`, `max_hours`, `spend`, or `check`; `CODES`: comma-separated activity codes `0`–`9`; `DAILY` and `ANNUAL` targets).
+1. Run `setupGoals` in the Apps Script toolbar (or `setupYear`, which calls it automatically) to create the `GOALS` tab with the 7 daily quests. It never overwrites an existing `GOALS` tab. To replace an existing `GOALS` tab with the latest defaults, run `resetGoals`.
+2. Edit the rows in `GOALS` freely to match your targets (`TYPE`: `hours`, `max_hours`, `spend`, `count`, or `check`; `CODES`: comma-separated activity codes `0`–`9`; `DAILY` and `ANNUAL` targets). Daily `count` quests (like Water Consumption and Daily Reading) are logged straight from the **Today** tab and saved to the `HABITS` tab.
 
-The web app shows **Daily Quest** (today's targets + streak), **2027 Quests** (annual progress bars with an expected-pace marker, 28-day consistency strips, and a collapsible 12-month consistency chart), and `+1`/`−` buttons for `check` milestones.
+The web app shows a single **Quests** card with **Today** (daily checklist with 1-tap `Mark`/`Done` check-ins and `+1`/`−` counters) and **2027** (annual progress bars with an expected-pace marker and expandable per-quest 28-day consistency strip and 12-month consistency bars).
 
 ### Hardcore Penalty & Real-Life App Blocking
 
@@ -414,7 +414,8 @@ To enforce real-life consequences, add any of these optional properties under **
 | `EXPENDATURE TRACKER` | the script, and you | A date, B to G `FOOD`, `TRANSPORT`, `EDUCATION`, `HEALTH`, `SHOPPING`, `MISCALLENEOUS`, H total (formula), I merchant notes |
 | `LOG` | the script | time, effective, base, override, type, note |
 | `EXPENSE LOG` | the script | id, time, amount, category, merchant, source, status (`ok`, `undone`, `failed`), original (foreign amount). L1 is a scratch cell for exchange rates |
-| `GOALS` | you (created by `setupGoals`) | QUEST, TYPE (`hours`/`max_hours`/`spend`/`check`), CODES, DAILY, ANNUAL, UNIT, DONE |
+| `GOALS` | you (created by `setupGoals` / `resetGoals`) | QUEST, TYPE (`hours`/`max_hours`/`spend`/`count`/`check`), CODES, DAILY, ANNUAL, UNIT, DONE |
+| `HABITS` | the script | date, quest, value (daily counts/check-ins for `count` quests) |
 | `DASHBOARD` | you (formulas) | see [Dashboard](#dashboard) |
 | timetable tabs | you | see [Timetables](#timetables) |
 
@@ -511,7 +512,7 @@ Send a GET to your `/exec` URL with `token` in the query to read the current act
 | `undo`, `restore` | `id`: an expense among the last 500 |
 | `recat` | `id`: an expense among the last 500, `category`: one of the six categories |
 | `timetable` | `name`: a timetable tab, or empty for none |
-| `goal` | `name`: a `check` quest in `GOALS`, `delta`: whole-number change (e.g. `1` or `-1`) |
+| `goal` | `name`: a `check` or `count` quest in `GOALS`, `delta`: whole-number change (e.g. `1` or `-1`) |
 
 Add `"today": true` to any of them to get today's summary in the reply.
 
