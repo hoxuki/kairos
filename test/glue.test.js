@@ -104,10 +104,26 @@ function world() {
     },
     GmailApp: {
       getUserLabelByName: () => ({}), createLabel: () => ({}),
-      search: () => w.emails.filter(e => !labelled.has(e.id)).map(e => ({
-        addLabel: () => labelled.add(e.id),
-        getMessages: () => [{ getId: () => e.id, getDate: () => new Clock(e.t), getPlainBody: () => e.body, getBody: () => e.body, getFrom: () => 'X <' + (e.from || 'paylah.alert@dbs.com') + '>', getSubject: () => e.subject || e.id }],
-      })),
+      search: query => {
+        const grouped = new Map();
+        w.emails.forEach(e => {
+          const key = e.subject || e.id;
+          if (!grouped.has(key)) grouped.set(key, []);
+          grouped.get(key).push(e);
+        });
+        const excludeLabel = /-label:/.test(query || '');
+        return [...grouped.entries()].filter(([key]) => !(excludeLabel && labelled.has(key))).map(([key, msgs]) => ({
+          addLabel: () => labelled.add(key),
+          getMessages: () => msgs.map(e => ({
+            getId: () => e.id,
+            getDate: () => new Clock(e.t),
+            getPlainBody: () => e.plainBody !== undefined ? e.plainBody : e.body,
+            getBody: () => e.body,
+            getFrom: () => 'X <' + (e.from || 'paylah.alert@dbs.com') + '>',
+            getSubject: () => e.subject || e.id,
+          })),
+        }));
+      },
     },
   };
   vm.createContext(ctx);
@@ -184,7 +200,7 @@ w.mail('m2', 'USD2.00', 'kopi two', t0 - 20 * MIN); // no USD rate yet
 w.mail('m3', 'SGD3.00', 'kopi three', t0 - 10 * MIN);
 w.gs.importDbsEmails();
 assert.strictEqual(w.food(), 4);
-assert.ok(Number(w.props.get('DBS_LAST')) < t0 - 20 * MIN);
+assert.ok(w.props.get('MAIL_SEEN'));
 w.gs.importDbsEmails();
 assert.strictEqual(w.food(), 4);
 w.rates.USD = 1.5;
@@ -460,5 +476,54 @@ assert.strictEqual(tt.sh.bgs.get('3,2'), undefined);
 assert.strictEqual(tt.sh.bgs.get('2,3'), '#e1d1ff');
 assert.strictEqual(tt.sh.bgs.get('3,3'), '#e1d1ff');
 assert.strictEqual(tt.sh.bgs.get('4,2'), undefined);
+
+// threaded PayWave alerts, delayed out-of-order alert, 7-day cutoff, and HTML-only multiline DBS alert
+w = world();
+const ct = w.Clock.t;
+w.emails.push({ id: 'pw1', t: ct - 10 * MIN, from: 'ibanking.alert@dbs.com', subject: 'Card Transaction Alert', body: 'Amount: SGD 5.00\nTo: kopi shop\n' });
+w.gs.importDbsEmails();
+assert.strictEqual(w.food(), 5);
+// second alert arrives in the SAME labelled thread
+w.emails.push({ id: 'pw2', t: ct, from: 'ibanking.alert@dbs.com', subject: 'Card Transaction Alert', body: 'Amount: SGD 6.00\nTo: kopi stall\n' });
+// delayed alert with an earlier timestamp than pw1 is still imported
+w.emails.push({ id: 'pw3', t: ct - 2 * H, from: 'ibanking.alert@dbs.com', subject: 'Card Transaction Alert', plainBody: '', body: '<table><tr><td>Amount:</td><td>SGD 14.20</td></tr><tr><td>To:</td><td>TAN AH KOW</td></tr></table>' });
+// 8-day-old alert in the same thread must be ignored
+w.emails.push({ id: 'pw_old', t: ct - 8 * 24 * H, from: 'ibanking.alert@dbs.com', subject: 'Card Transaction Alert', body: 'Amount: SGD 99.00\nTo: kopi old\n' });
+w.gs.importDbsEmails(); w.gs.importDbsEmails();
+assert.strictEqual(w.food(), 11);
+assert.strictEqual(w.exp.get(w.row(), 7), 14.2);
+
+// recat moves active expense between columns, keeps notes intact, and trains merchant memory
+const takRow = [2, 3, 4].find(r => w.ledger().get(r, 5) === 'TAN AH KOW');
+const takId = w.ledger().get(takRow, 1);
+assert.strictEqual(w.ledger().get(takRow, 4), 'MISCALLENEOUS');
+assert.ok(w.post({ type: 'recat', id: takId, category: 'FOOD' }).ok);
+assert.strictEqual(w.exp.get(w.row(), 7), '');
+assert.strictEqual(w.food(), 25.2);
+assert.strictEqual(w.ledger().get(takRow, 4), 'FOOD');
+assert.strictEqual(w.exp.get(w.row(), 9), 'kopi shop; TAN AH KOW; kopi stall');
+// future TAN AH KOW payment auto-classifies as FOOD via merchant memory
+w.post({ type: 'expense', amount: 8, merchant: 'TAN AH KOW', id: 'tak2' });
+assert.strictEqual(w.food(), 33.2);
+assert.strictEqual(w.ledger().get(5, 4), 'FOOD');
+// recat on an undone expense updates ledger only, then restore lands in the new category
+w.post({ type: 'undo', id: 'tak2' });
+assert.strictEqual(w.food(), 25.2);
+w.post({ type: 'recat', id: 'tak2', category: 'HEALTH' });
+assert.strictEqual(w.exp.get(w.row(), 5), '');
+w.post({ type: 'restore', id: 'tak2' });
+assert.strictEqual(w.exp.get(w.row(), 5), 8);
+
+// timetable context classifies unknown meal-time payments <= $60 as FOOD, > $60 stays MISCALLENEOUS
+w = world();
+const dtt = w.add('MealPlan');
+['', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'].forEach((d, i) => d && dtt.set(1, i + 1, d));
+dtt.set(2, 1, '18:00'); dtt.set(2, 4, 'Dinner'); // Wed 18:00
+w.props.set('TIMETABLE', 'MealPlan');
+w.Clock.t = +new Date(2027, 2, 10, 18, 40);
+w.post({ type: 'expense', amount: 12, merchant: 'STALL 08', id: 'meal_ok' });
+w.post({ type: 'expense', amount: 120, merchant: 'STALL 09', id: 'meal_big' });
+assert.strictEqual(w.food(), 12);
+assert.strictEqual(w.exp.get(w.row(), 7), 120);
 
 console.log('all glue tests passed');

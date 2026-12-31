@@ -7,12 +7,17 @@ var NIGHT_END = 5; // nothing tapped between midnight and this hour: asleep sinc
 var CATEGORIES = ['FOOD', 'TRANSPORT', 'EDUCATION', 'HEALTH', 'SHOPPING', 'MISCALLENEOUS'];
 var EXPENSE_COL = { FOOD: 2, TRANSPORT: 3, EDUCATION: 4, HEALTH: 5, SHOPPING: 6, MISCALLENEOUS: 7 };
 var EXPENSE_KEYWORDS = [ // matched at the start of a word; first match wins
-  [['grabfood', 'grabmart', 'seafood', 'fairprice', 'cold storage', 'sheng siong', 'mcdonald', 'kopi', 'food', 'restaurant', 'cafe', 'foodpanda', 'deliveroo',
-    'cake', 'juice', 'beverage', 'bakery', 'coffee', 'noodle', 'chicken', 'rice', 'cuisine', 'snack', 'mr bean'], 'FOOD'],
-  [['grab', 'gojek', 'transitlink', 'simplygo', 'comfort', 'bus/mrt'], 'TRANSPORT'],
-  [['guardian', 'watsons', 'clinic', 'gym', 'hyrox'], 'HEALTH'],
-  [['shopee', 'lazada', 'amazon', 'uniqlo'], 'SHOPPING'],
-  [['books', 'bookstore', 'bookshop', 'nus', 'coursera'], 'EDUCATION']
+  [['grabfood', 'grabmart', 'foodpanda', 'deliveroo', 'seafood', 'fairprice', 'ntuc', 'cold storage', 'sheng siong', 'giant', 'donki', 'don don donki', '7-eleven', 'cheers',
+    'breakfast', 'brunch', 'lunch', 'dinner', 'supper', 'meal', 'hawker', 'canteen', 'kopitiam', 'koufu', 'bistro', 'kitchen', 'grill', 'eatery', 'diner', 'steak',
+    'mcdonald', 'kfc', 'subway', 'starbucks', 'ya kun', 'toast box', 'saizeriya', "stuff'd", 'stuffd', 'wok hey', 'genki', 'din tai fung', 'astons', 'swensen',
+    'liho', 'koi', 'chagee', 'gong cha', 'boost', 'mr bean', 'old chang kee', 'jollibee', 'mos burger', 'wingstop', 'sushi', 'ramen', 'pizza', 'burger', 'pasta',
+    'mala', 'curry', 'laksa', 'prata', 'dim sum', 'bak kut teh', 'nasi', 'toast', 'bubble tea', 'milk tea', 'teh', 'drink', 'dessert', 'gelato', 'ice cream', 'pastry',
+    'boba', 'yakiniku', 'sukiya', 'yoshinoya', 'mixue', 'luckin', 'breadtalk', 'four leaves', 'f&b',
+    'kopi', 'food', 'restaurant', 'cafe', 'cake', 'juice', 'beverage', 'bakery', 'coffee', 'noodle', 'chicken', 'rice', 'cuisine', 'snack'], 'FOOD'],
+  [['grab', 'gojek', 'tada', 'ryde', 'cdg', 'zig', 'transitlink', 'simplygo', 'smrt', 'sbs transit', 'ez-link', 'ezlink', 'comfort', 'bus/mrt', 'taxi', 'parking', 'petrol', 'shell', 'esso', 'caltex', 'spc'], 'TRANSPORT'],
+  [['guardian', 'watsons', 'unity', 'pharmacy', 'clinic', 'polyclinic', 'hospital', 'dental', 'dentist', 'doctor', 'medical', 'physio', 'gym', 'bft', 'stronghold', 'activesg', 'hyrox', 'vitamin', 'supplement'], 'HEALTH'],
+  [['shopee', 'lazada', 'amazon', 'uniqlo', 'decathlon', 'daiso', 'muji', 'ikea', 'cotton on', 'h&m', 'zara', 'nike', 'adidas', 'challenger', 'courts', 'harvey norman', 'sephora', 'miniso', 'taobao', 'qoo10', 'tiktok shop'], 'SHOPPING'],
+  [['books', 'bookstore', 'bookshop', 'kinokuniya', 'popular', 'stationery', 'textbook', 'nus', 'coursera', 'udemy', 'edx', 'tuition'], 'EDUCATION']
 ];
 var PLAN_WORDS = [ // timetable label -> legend code; whole words, first match wins
   [0, 'lights out|sleep|taps'], [4, 'exercise|stretch|gym|judo|mma|run'], [5, 'qt|church|svc'], [1, 'work|lec|tut|lab|sec|supp|obs'],
@@ -67,14 +72,20 @@ function parseMoney(v) {
   return { amount: n(m[2]), currency: SIGNS[c] || c };
 }
 
+function _stripHtml(html) {
+  return String(html || '').replace(/<!--[\s\S]*?-->|<(style|script|title)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, '\n')
+    .replace(/&nbsp;|&#160;/g, ' ').replace(/&#(\d+);/g, function (_, n) { return String.fromCharCode(n); }).replace(/&amp;/g, '&')
+    .replace(/[ \t]*\n(?:\s*\n)+/g, '\n');
+}
+
 // DBS alert email body -> {amount, currency, merchant} for spending, else null (money in, or no amount).
 function parseDbsAlert(body) {
   body = String(body || '');
   if (new RegExp('received\\s+(SGD|S\\$|US\\$|' + FOREIGN + ')|credited to|incoming (paynow|transfer|fund)|refund', 'i').test(body)) return null;
-  var line = body.match(/Amount:[ \t]*(\S.*)/i);
+  var line = body.match(/(?:Transaction\s+)?Amount:[ \t]*\r?\n?[ \t]*([^\r\n]+)/i);
   var p = parseMoney(line ? line[1] : body);
   if (!p || !(p.amount > 0)) return null;
-  var m = body.match(/To:[ \t]*(.*)/);
+  var m = body.match(/(?:^|[\r\n])[ \t]*(?:To|Merchant):[ \t]*\r?\n?[ \t]*([^\r\n]+)/i);
   p.merchant = m ? m[1].trim().slice(0, 80) : '';
   return p;
 }
@@ -82,8 +93,7 @@ function parseDbsAlert(body) {
 // Grab e-receipt (HTML) -> {amount, currency, merchant}, else null (another kind of email, a top-up or a free ride).
 function parseGrabReceipt(subject, html) {
   if (!/e-?receipt|made a payment to|postpaid payment to|fee paid off/i.test(subject)) return null;
-  var text = String(html || '').replace(/<!--[\s\S]*?-->|<(style|script|title)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, '\n')
-    .replace(/&nbsp;|&#160;/g, ' ').replace(/&#(\d+);/g, function (_, n) { return String.fromCharCode(n); }).replace(/&amp;/g, '&');
+  var text = _stripHtml(html);
   var lines = text.split('\n').map(function (l) { return l.trim(); }).filter(String), top = lines.slice(0, 15).join('\n');
   if (/top[ -]?up|refund/i.test(top)) return null;
   // the labelled total, not the fare or a discount; PayLater shows the price as "Payable amount"
@@ -95,10 +105,37 @@ function parseGrabReceipt(subject, html) {
   return p;
 }
 
-function _categorize(m) {
+function _merchantKey(m) {
+  var k = String(m || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return k.length >= 2 && k !== 'dbs' ? k : '';
+}
+
+function _memoryCategory(m, rows) {
+  var key = _merchantKey(m);
+  if (!key || !rows) return null;
+  for (var i = rows.length - 1; i >= 0; i--) {
+    var r = rows[i];
+    if (r.status === 'ok' && r.category && r.category !== 'MISCALLENEOUS' && _merchantKey(r.merchant) === key) return r.category;
+  }
+  return null;
+}
+
+function _contextCategory(labels, slot, amount) {
+  if (!labels || slot == null || slot < 0 || slot >= 48 || !(amount > 0)) return null;
+  if (amount <= 60) {
+    for (var d = -1; d <= 1; d++)
+      if (slot + d >= 0 && slot + d < 48 && /\b(breakfast|brunch|lunch|dinner|supper|tea)\b/i.test(labels[slot + d] || '')) return 'FOOD';
+  }
+  if (amount <= 40 && /\btravel\b/i.test(labels[slot] || '')) return 'TRANSPORT';
+  return null;
+}
+
+function _categorize(m, rows, ctx) {
+  var mem = _memoryCategory(m, rows);
+  if (mem) return mem;
   for (var i = 0; i < EXPENSE_KEYWORDS.length; i++)
     if (new RegExp('(^|[^a-z0-9])(' + EXPENSE_KEYWORDS[i][0].join('|') + ')', 'i').test(m)) return EXPENSE_KEYWORDS[i][1];
-  return 'MISCALLENEOUS';
+  return (ctx && _contextCategory(ctx.labels, ctx.slot, ctx.amount)) || 'MISCALLENEOUS';
 }
 
 // events: sorted [{t, code}]. Returns 24 codes (or null) for the day starting dayStartMs.
@@ -232,7 +269,7 @@ function _handle(d, props) {
     var merchant = _str(d.merchant, 80), cat = _str(d.category, 20).toUpperCase();
     if (cat && CATEGORIES.indexOf(cat) < 0) return bad('bad category');
     var rec = _record({ id: _str(d.id, 64) || Utilities.getUuid(), t: eventTime(d.t, now, 31 * 86400000), money: money,
-      category: cat || _categorize(merchant), merchant: merchant, source: 'web' });
+      category: cat, merchant: merchant, source: 'web', timetable: (props && props.TIMETABLE) || '' });
     SpreadsheetApp.flush();
     var v = _view(s);
     v.expense = { id: rec.id, amount: rec.amount, category: rec.category, status: rec.status };
@@ -243,6 +280,14 @@ function _handle(d, props) {
     if (!row) return bad('not found');
     if (d.type === 'undo' && row.status === 'ok') { _bump(row, -1, 'undone'); SpreadsheetApp.flush(); }
     if (d.type === 'restore' && row.status === 'undone') { _bump(row, 1, 'ok'); SpreadsheetApp.flush(); }
+    return _view(s);
+  }
+  if (d.type === 'recat') {
+    var rid = _str(d.id, 64), rcat = _str(d.category, 20).toUpperCase();
+    if (CATEGORIES.indexOf(rcat) < 0) return bad('bad category');
+    var rrow = _ledgerRows(500).filter(function (r) { return r.id === rid; })[0];
+    if (!rrow) return bad('not found');
+    if (rrow.category !== rcat && (rrow.status === 'ok' || rrow.status === 'undone')) { _recat(rrow, rcat); SpreadsheetApp.flush(); }
     return _view(s);
   }
   if (d.type === 'timetable') {
@@ -379,13 +424,33 @@ function _bump(x, sign, status) {
   if (x.merchant) sh.getRange(day.row, 9).setValue(_safe(parts.join('; ')));
 }
 
+// Moves an expense from its current category column to `cat` (if active) and updates EXPENSE LOG.
+function _recat(x, cat) {
+  if (x.status === 'ok') {
+    var sh = _sheet(EXP_SHEET), day = _day(sh, new Date(x.t), 9);
+    if (!day) throw new Error('date not found in expense sheet; run setupYear()');
+    var oldCol = EXPENSE_COL[x.category], newCol = EXPENSE_COL[cat];
+    var oldTotal = _round((Number(day.values[oldCol - 1]) || 0) - x.amount);
+    var newTotal = _round((Number(day.values[newCol - 1]) || 0) + x.amount);
+    sh.getRange(day.row, oldCol).setValue(oldTotal || '');
+    sh.getRange(day.row, newCol).setValue(newTotal || '');
+  }
+  _sheet(LEDGER_SHEET).getRange(x.row, 4).setValue(cat);
+}
+
 // Logs one expense exactly once per id. The row stays `failed` until the totals are updated, so a retry finishes it.
 function _record(e, rows) {
   rows = rows || _ledgerRows(500);
   var old = rows.filter(function (r) { return r.id === e.id; })[0];
   if (old && old.status !== 'failed') return old;
-  var x = { id: e.id, t: e.t, amount: _toSgd(e.money.amount, e.money.currency), category: e.category,
-    merchant: e.merchant.replace(/;/g, ',').trim(), source: e.source };
+  var merch = e.merchant.replace(/;/g, ',').trim();
+  var sgd = _toSgd(e.money.amount, e.money.currency);
+  var cat = e.category || _categorize(merch, rows);
+  if (!e.category && cat === 'MISCALLENEOUS' && e.timetable) {
+    var ctx = _planContext(e.timetable, e.t);
+    if (ctx) cat = _categorize(merch, rows, { labels: ctx.labels, slot: ctx.slot, amount: sgd });
+  }
+  var x = { id: e.id, t: e.t, amount: sgd, category: cat, merchant: merch, source: e.source };
   var sh = rows.length ? _sheet(LEDGER_SHEET) : _ledger();
   var values = [_safe(x.id), new Date(x.t), x.amount, x.category, _safe(x.merchant), x.source, 'failed',
     e.money.currency === 'SGD' ? '' : e.money.currency + ' ' + e.money.amount];
@@ -411,42 +476,43 @@ function importDbsEmails() {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    var query = '(from:(' + DBS_SENDERS.join(' OR ') + ') OR (from:' + GRAB_SENDER + ' subject:(receipt OR payment OR fee))) -label:' + DBS_LABEL + ' newer_than:7d';
+    // Do not exclude -label: here — DBS card alerts share a subject so Gmail groups new alerts into already-labelled threads.
+    var query = '(from:(' + DBS_SENDERS.join(' OR ') + ') OR (from:' + GRAB_SENDER + ' subject:(receipt OR payment OR fee))) newer_than:7d';
+    var props = _props().getProperties();
     // payees that aren't spending, such as your own wallet: exact names, separated by commas
-    var skip = String(_props().getProperty('SKIP_PAYEES') || '').toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(String);
+    var skip = String(props.SKIP_PAYEES || '').toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(String);
+    var timetable = props.TIMETABLE || '';
+    var seen = JSON.parse(props.MAIL_SEEN || '{}');
     var label = GmailApp.getUserLabelByName(DBS_LABEL) || GmailApp.createLabel(DBS_LABEL);
-    // alerts share a subject so Gmail threads them: a new alert re-surfaces an already-labelled thread, hence the DBS_LAST watermark
-    var last = Number(_props().getProperty('DBS_LAST')) || 0, todo = [], failedThreads = [], mark = last, firstFail = Infinity, rows;
+    var now = Date.now(), cutoff = now - 7 * 86400000, todo = [], failedThreads = [], seenDirty = false;
     var threads = GmailApp.search(query, 0, 50);
+    var rows = threads.length ? _ledgerRows(500) : [], done = {};
+    rows.forEach(function (r) { if (r.status !== 'failed' && r.id.indexOf('gmail:') === 0) done[r.id.slice(6)] = 1; });
     threads.forEach(function (thread) {
       thread.getMessages().forEach(function (msg) {
-        var t = msg.getDate().getTime();
-        if (t > last) todo.push({ t: t, msg: msg, thread: thread });
+        var id = msg.getId(), t = msg.getDate().getTime();
+        if (t >= cutoff && !seen[id] && !done[id]) todo.push({ id: id, t: t, msg: msg, thread: thread });
       });
     });
     todo.sort(function (a, b) { return a.t - b.t; }).forEach(function (m) {
       try {
         var source = m.msg.getFrom().indexOf(GRAB_SENDER) >= 0 ? 'grab' : 'dbs';
-        var p = source === 'grab' ? parseGrabReceipt(m.msg.getSubject(), m.msg.getBody()) : parseDbsAlert(m.msg.getPlainBody());
+        var p = source === 'grab' ? parseGrabReceipt(m.msg.getSubject(), m.msg.getBody()) : parseDbsAlert(m.msg.getPlainBody() || _stripHtml(m.msg.getBody()));
         if (!p) console.log('unparsed: ' + m.msg.getSubject());
+        else if (skip.indexOf(p.merchant.toLowerCase()) >= 0 || _twin(p, m.t, source, rows)) console.log('skipped: ' + m.msg.getSubject());
         else {
-          rows = rows || _ledgerRows(500);
-          if (skip.indexOf(p.merchant.toLowerCase()) >= 0 || _twin(p, m.t, source, rows)) console.log('skipped: ' + m.msg.getSubject());
-          else {
-            _record({ id: 'gmail:' + m.msg.getId(), t: m.t, money: p, category: _categorize(p.merchant), merchant: p.merchant || 'DBS', source: source }, rows);
-            SpreadsheetApp.flush();
-          }
+          _record({ id: 'gmail:' + m.id, t: m.t, money: p, category: '', merchant: p.merchant || 'DBS', source: source, timetable: timetable }, rows);
+          SpreadsheetApp.flush();
         }
-        mark = m.t;
+        seen[m.id] = m.t; seenDirty = true;
       } catch (x) {
         console.error('import failed: ' + m.msg.getSubject() + ': ' + x);
-        firstFail = Math.min(firstFail, m.t);
         failedThreads.push(m.thread);
       }
     });
     threads.forEach(function (thread) { if (failedThreads.indexOf(thread) < 0) thread.addLabel(label); });
-    mark = Math.min(mark, firstFail - 1); // failed ones are retried until they leave the 7-day search
-    if (mark > last) _props().setProperty('DBS_LAST', String(mark));
+    Object.keys(seen).forEach(function (k) { if (seen[k] < now - 8 * 86400000) { delete seen[k]; seenDirty = true; } });
+    if (seenDirty) _props().setProperty('MAIL_SEEN', JSON.stringify(seen));
   } finally { lock.releaseLock(); }
 }
 
@@ -530,6 +596,16 @@ function _cachedPlan(name, dow) {
 
 function _planToday(name) {
   return _cachedPlan(name, (new Date(Utilities.formatDate(new Date(), _tz(), 'yyyy-MM-dd') + 'T00:00:00Z').getUTCDay() + 6) % 7);
+}
+
+function _planContext(name, t) {
+  if (!name || _timetables().indexOf(name) < 0) return null;
+  var tz = _tz(), d = new Date(t), ds = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+  var dow = (new Date(ds + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  var plan = _cachedPlan(name, dow);
+  if (!plan || !plan.labels) return null;
+  var slot = Math.floor((t - Utilities.parseDate(ds, tz, 'yyyy-MM-dd').getTime()) / 1800000);
+  return slot >= 0 && slot < 48 ? { labels: plan.labels, slot: slot } : null;
 }
 
 function _timetableCells(sh) {
@@ -659,4 +735,4 @@ function setupYear(year) {
 }
 
 if (typeof module !== 'undefined') module.exports = { applyEvent: applyEvent, hourCodes: hourCodes, parseMoney: parseMoney, parseDbsAlert: parseDbsAlert, parseGrabReceipt: parseGrabReceipt,
-  categorize: _categorize, eventTime: eventTime, planCode: planCode, planDay: planDay, missedTap: missedTap, daySummary: daySummary, LEGEND: LEGEND, COLORS: COLORS, tint: _tint };
+  categorize: _categorize, merchantKey: _merchantKey, contextCategory: _contextCategory, eventTime: eventTime, planCode: planCode, planDay: planDay, missedTap: missedTap, daySummary: daySummary, LEGEND: LEGEND, COLORS: COLORS, tint: _tint };

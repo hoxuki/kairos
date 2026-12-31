@@ -229,7 +229,7 @@ The **Plan** strip, **Plan for today** and plan match appear once you choose a [
 
 Enter an amount such as `12.50`, `12,50` or `1,234.50`, add a note if you like, and choose **Add expense**. With **Auto category**, KAIROS picks the category from keywords in the note.
 
-The page shows today's total in S$ and the last five expenses, each with **Undo** or **Restore**. Amounts you type into `EXPENDATURE TRACKER` yourself are kept. KAIROS adds to them.
+The page shows today's total in S$ and the last five expenses, each with **Undo** or **Restore** and a category dropdown to recategorise it. When you recategorise an expense, KAIROS remembers that merchant's category for future entries. Amounts you type into `EXPENDATURE TRACKER` yourself are kept. KAIROS adds to them.
 
 ### Focus check
 
@@ -268,7 +268,7 @@ Some meanings are fixed in the code: 0 is sleep, 1 is what a timetable can start
 
 This part is optional and is for DBS and POSB in Singapore. The alerts must arrive in the Gmail account that owns the script.
 
-1. Turn on **email** alerts for cards and transfers, and set the threshold to S$0. The defaults are S$500 for cards and S$100 for transfers, so smaller payments would be missed. See [DBS notification alerts](https://www.dbs.com.sg/personal/support/bank-ibanking-notification-alerts.html).
+1. Turn on **email** alerts for cards and transfers, and set the threshold to S$0. The defaults are S$500 for cards and S$100 for transfers, so smaller payments would be missed (make sure email alerts are enabled for the specific card linked to Google Wallet / PayWave too). See [DBS notification alerts](https://www.dbs.com.sg/personal/support/bank-ibanking-notification-alerts.html).
 2. For PayLah!, turn on its own switch for outgoing payments. See [PayLah! notifications](https://www.dbs.com.sg/personal/support/bank-ssb-paylah-manage-notifications.html).
 3. Open a real alert and check that its sender is in `DBS_SENDERS` near the top of `Code.gs`. If it isn't, add it and save.
 
@@ -280,7 +280,7 @@ How the import behaves:
 - Money coming in is ignored.
 - Imported threads get the Gmail label `kairos-logged`.
 - A failed alert is retried for up to 7 days. The first import looks back 7 days.
-- The category comes from merchant keywords, otherwise `MISCALLENEOUS` (a deliberate spelling, as with the tab name).
+- The category comes from past merchant history (merchant memory), then keywords, then your active timetable context (e.g. an unknown payment during a `Dinner` block), otherwise `MISCALLENEOUS` (a deliberate spelling, as with the tab name).
 - Foreign currencies are converted to SGD with `GOOGLEFINANCE`, falling back to the last known rate. The original amount is kept.
 
 ### Grab receipts
@@ -392,7 +392,7 @@ It worked if `A7:A18` shows the twelve months of the year and no cell shows an e
 
 In `LOG`, base is what you tapped, override is 9 while the focus check sees a phone, and effective is the one that counts. The note `offline` marks a tap that arrived late, or whose start you moved back. The note `auto` marks one that KAIROS put in for you.
 
-The script keeps its own state under **Project Settings > Script Properties**: `STATE` (current activity), `TIMETABLE` (the chosen one), `DBS_LAST` (newest imported email) and `FX_...` (last known exchange rates). Leave those alone. Only `TOKEN` and `SKIP_PAYEES` are yours to set.
+The script keeps its own state under **Project Settings > Script Properties**: `STATE` (current activity), `TIMETABLE` (the chosen one), `MAIL_SEEN` (recently processed email IDs) and `FX_...` (last known exchange rates). Leave those alone. Only `TOKEN` and `SKIP_PAYEES` are yours to set.
 
 ## Customising
 
@@ -479,6 +479,7 @@ Send a GET to your `/exec` URL with `token` in the query to read the current act
 | `camera` | `phone`: `true` or `false` |
 | `expense` | `amount`: above 0, a number or text such as `"USD20"` (in text, commas separate thousands), up to 1,000,000 for SGD. Optional `category`, `merchant` (80 characters), `id` (64 characters, a repeat is not counted twice), `t` (used up to 31 days back) |
 | `undo`, `restore` | `id`: an expense among the last 500 |
+| `recat` | `id`: an expense among the last 500, `category`: one of the six categories |
 | `timetable` | `name`: a timetable tab, or empty for none |
 
 Add `"today": true` to any of them to get today's summary in the reply.

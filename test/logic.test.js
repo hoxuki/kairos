@@ -66,6 +66,10 @@ d = parseDbsAlert('Amount: SGD12.50\nTo: GRAB*A-7XYZ\nIf you have received this 
 assert.strictEqual(d.amount, 12.5);
 d = parseDbsAlert('Your limit is SGD500.00.\nAmount: USD20.00\nTo: STEAM\n'); // the Amount line beats other figures
 assert.strictEqual(d.amount, 20); assert.strictEqual(d.currency, 'USD');
+d = parseDbsAlert('Amount:\nSGD 8.50\nTo:\nFAIRPRICE FINEST\n'); // multiline table-extracted alert
+assert.strictEqual(d.amount, 8.5); assert.strictEqual(d.currency, 'SGD'); assert.strictEqual(d.merchant, 'FAIRPRICE FINEST');
+d = parseDbsAlert('Transaction Amount: S$9.90\nMerchant: MCDONALDS\n');
+assert.strictEqual(d.amount, 9.9); assert.strictEqual(d.currency, 'SGD'); assert.strictEqual(d.merchant, 'MCDONALDS');
 assert.strictEqual(parseDbsAlert('Your OTP is 123456'), null);
 // Grab receipts
 const grab = (html, subject = 'Your Grab E-Receipt') => { const g = m.exports.parseGrabReceipt(subject, html); return g && [g.amount, g.currency, g.merchant, categorize(g.merchant)]; };
@@ -80,7 +84,30 @@ same(grab(page('Payable amount', 'S$24.50', 'Current payment', 'S$0.00', 'Ordere
 // categories match at the start of a word
 [['GrabFood', 'FOOD'], ['GRAB*A-7XYZ', 'TRANSPORT'], ['BUS/MRT 12345', 'TRANSPORT'], ['Ah Hock Seafood', 'FOOD'],
  ['FAIRPRICE FINEST', 'FOOD'], ['Venus Beauty', 'MISCALLENEOUS'], ['Facebook Ads', 'MISCALLENEOUS'], ['Booking.com', 'MISCALLENEOUS'],
- ['AH HOCK CARROT CAKE', 'FOOD'], ['12 BEVERAGES', 'FOOD'], ['Price Shop', 'MISCALLENEOUS'], ['NUS Coop', 'EDUCATION'], ['Popular Bookstore', 'EDUCATION']].forEach(([name, cat]) => assert.strictEqual(categorize(name), cat, name));
+ ['AH HOCK CARROT CAKE', 'FOOD'], ['12 BEVERAGES', 'FOOD'], ['Price Shop', 'MISCALLENEOUS'], ['NUS Coop', 'EDUCATION'], ['Popular Bookstore', 'EDUCATION'],
+ ['dinner', 'FOOD'], ['lunch', 'FOOD'], ['breakfast', 'FOOD'], ['supper', 'FOOD'], ['Ya Kun', 'FOOD'], ['Saizeriya', 'FOOD'],
+ ['BFT KR', 'HEALTH'], ['Decathlon', 'SHOPPING'], ['Kinokuniya', 'EDUCATION'], ['TADA', 'TRANSPORT']].forEach(([name, cat]) => assert.strictEqual(categorize(name), cat, name));
+// merchant memory: newest ok non-MISCALLENEOUS row wins; ignores undone, MISCALLENEOUS, and generic 'DBS' / ''
+const memRows = [
+  { status: 'ok', category: 'FOOD', merchant: 'TAN AH KOW' },
+  { status: 'ok', category: 'MISCALLENEOUS', merchant: 'TAN AH KOW' },
+  { status: 'undone', category: 'SHOPPING', merchant: 'TAN AH KOW' },
+  { status: 'ok', category: 'FOOD', merchant: 'DBS' },
+];
+assert.strictEqual(categorize('tan ah kow', memRows), 'FOOD');
+assert.strictEqual(categorize('TAN AH KOW', [...memRows, { status: 'ok', category: 'HEALTH', merchant: 'TAN AH KOW' }]), 'HEALTH');
+assert.strictEqual(categorize('DBS', memRows), 'MISCALLENEOUS');
+assert.strictEqual(categorize('', memRows), 'MISCALLENEOUS');
+// timetable context fallback
+const ctxLabels = new Array(48).fill('');
+ctxLabels[36] = 'Dinner'; ctxLabels[16] = 'Travel Time';
+assert.strictEqual(m.exports.contextCategory(ctxLabels, 35, 12), 'FOOD');
+assert.strictEqual(m.exports.contextCategory(ctxLabels, 36, 60), 'FOOD');
+assert.strictEqual(m.exports.contextCategory(ctxLabels, 37, 15), 'FOOD');
+assert.strictEqual(m.exports.contextCategory(ctxLabels, 36, 61), null);
+assert.strictEqual(m.exports.contextCategory(ctxLabels, 16, 40), 'TRANSPORT');
+assert.strictEqual(m.exports.contextCategory(ctxLabels, 16, 45), null);
+assert.strictEqual(m.exports.contextCategory(ctxLabels, 17, 10), null);
 // client timestamps
 const NOW = D;
 assert.strictEqual(eventTime(NOW - H, NOW), NOW - H);

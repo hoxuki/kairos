@@ -93,6 +93,8 @@
   #recent li { display:flex; gap:8px; align-items:center; border-top:1px solid var(--line); margin-top:8px; padding-top:8px; min-height:52px; }
   #recent .what { flex:1; min-width:0; overflow-wrap:anywhere; }
   #recent .small { display:block; }
+  #recent .meta { display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; margin-top:2px; }
+  #recent select.cat { min-height:32px; padding:2px 6px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--mute); font-size:.75rem; max-width:100%; }
   #recent .amt { white-space:nowrap; font-variant-numeric:tabular-nums; }
   #recent button { flex:none; width:5em; padding:4px; }
   #recent li.undone .what > span:first-child, #recent li.undone .amt { text-decoration:line-through; color:var(--mute); }
@@ -550,7 +552,24 @@ function renderRecent() {
     // the date and the time each stay on one line
     const keep = text => text.replace(/\s/g, '\u00a0');
     const when = x.time ? keep(new Date(x.time).toLocaleDateString([], { day: 'numeric', month: 'short' })) + ', ' + keep(clock(x.time)) : '';
-    const li = row(x, [x.category, when, x.original, x.status === 'failed' ? 'not counted yet' : ''].filter(Boolean).join(', '));
+    const extra = [when, x.original, x.status === 'failed' ? 'not counted yet' : ''].filter(Boolean).join(', ');
+    const canRecat = x.status === 'ok' || x.status === 'undone';
+    const li = row(x, canRecat ? '' : [x.category, extra].filter(Boolean).join(', '));
+    if (canRecat) {
+      const meta = li.querySelector('.small'), sel = el('select', '', 'cat');
+      meta.className = 'small meta';
+      sel.setAttribute('aria-label', 'Category for ' + (x.merchant || 'expense'));
+      [...$('cat').options].slice(1).forEach(o => sel.append(new Option(o.value, o.value)));
+      sel.value = x.category; sel.disabled = !!x.wait;
+      sel.onchange = async () => {
+        const was = x.category, next = sel.value;
+        x.category = next; x.wait = true; todaySeq++; renderRecent();
+        const ok = await post({ type: 'recat', id: x.id, category: next });
+        x.wait = false; if (!ok) { x.category = was; renderRecent(); }
+      };
+      meta.append(sel);
+      if (extra) meta.append(el('span', extra));
+    }
     const type = x.status === 'ok' ? 'undo' : x.status === 'undone' ? 'restore' : '';
     if (x.status === 'undone') li.className = 'undone';
     if (type) {
