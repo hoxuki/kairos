@@ -547,16 +547,18 @@ assert.strictEqual(gSh.get(10, 7), 1);
 assert.ok(w.post({ type: 'goal', name: 'Water Consumption', delta: 0.5 }).ok);
 assert.ok(w.post({ type: 'goal', name: 'Water Consumption', delta: 0.5 }).ok);
 assert.ok(w.post({ type: 'goal', name: 'Water Consumption', delta: -0.5 }).ok);
-assert.ok(w.post({ type: 'goal', name: 'Quiet Time & Reflection (30m)', delta: 1 }).ok);
-assert.ok(w.post({ type: 'goal', name: 'Daily Reading (1/mo)', delta: 1 }).ok);
+assert.ok(w.post({ type: 'goal', name: 'Quiet Time & Reflection', delta: 0.5 }).ok);
+assert.ok(w.post({ type: 'goal', name: 'Daily Reading (1/mo)', delta: 0.5 }).ok);
 assert.strictEqual(w.tab('HABITS').getLastRow(), 4); // header + 3 quest rows
 const qt = w.today();
 assert.ok(qt.timetables.indexOf('HABITS') < 0);
 assert.ok(qt.quests && qt.quests.items.length === 9);
 assert.strictEqual(qt.quests.items[8].ytd, 1);
 assert.strictEqual(qt.quests.items.find(x => x.name === 'Water Consumption').cur, 0.5);
-assert.strictEqual(qt.quests.items.find(x => x.name === 'Quiet Time & Reflection (30m)').hit, true);
-assert.strictEqual(qt.quests.items.find(x => x.name === 'Daily Reading (1/mo)').hit, true);
+const qtr = qt.quests.items.find(x => x.name === 'Quiet Time & Reflection');
+const dr = qt.quests.items.find(x => x.name === 'Daily Reading (1/mo)');
+assert.deepStrictEqual([qtr.cur, qtr.unit, qtr.hit], [0.5, 'h', true]);
+assert.deepStrictEqual([dr.cur, dr.unit, dr.hit], [0.5, 'h', true]);
 
 // 2h Wasted triggers Penalty + webhook + email; 30m focus stays active; 60m focus clears + clear webhook
 w.time.set(w.row(), 3, 9);

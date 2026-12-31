@@ -34,8 +34,8 @@ var PENALTY_WASTE_H = 1; // trigger Penalty when Wasted hours today exceed this 
 var PENALTY_RECOVERY_MIN = 60; // minutes of focus work (codes 1-3) required to clear Penalty
 var DEFAULT_GOALS = [ // daily quests; edit freely in the GOALS tab
   ['Daily Exercise', 'hours', '4', 1, 365, 'h', ''],
-  ['Quiet Time & Reflection (30m)', 'count', '', 1, 365, 'd', ''],
-  ['Daily Reading (1/mo)', 'count', '', 1, 365, 'd', ''],
+  ['Quiet Time & Reflection', 'count', '', 0.5, 182.5, 'h', ''],
+  ['Daily Reading (1/mo)', 'count', '', 0.5, 182.5, 'h', ''],
   ['Self Improvement / Learning', 'hours', '2,3', 1, 365, 'h', ''],
   ['Zero Wasted Time', 'max_hours', '9', 0, 100, 'h', ''],
   ['7h Uninterrupted Rest', 'hours', '0', 7, 2555, 'h', ''],
