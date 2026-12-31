@@ -540,20 +540,22 @@ assert.ok(w.tab('GOALS'));
 const gSh = w.tab('GOALS');
 gSh.appendRow(['Ship Apps', 'check', '', '', 4, 'apps', 0]);
 w.gs.setupGoals(); // must not overwrite existing GOALS
-assert.strictEqual(gSh.getLastRow(), 9);
+assert.strictEqual(gSh.getLastRow(), 10);
 assert.ok(w.post({ type: 'goal', name: 'Ship Apps', delta: 1 }).ok);
-assert.strictEqual(gSh.get(9, 7), 1);
+assert.strictEqual(gSh.get(10, 7), 1);
 // Daily count/check-in quests stored in HABITS tab (never listed as a timetable)
-assert.ok(w.post({ type: 'goal', name: 'Water Consumption', delta: 1 }).ok);
-assert.ok(w.post({ type: 'goal', name: 'Water Consumption', delta: 1 }).ok);
-assert.ok(w.post({ type: 'goal', name: 'Water Consumption', delta: -1 }).ok);
+assert.ok(w.post({ type: 'goal', name: 'Water Consumption', delta: 0.5 }).ok);
+assert.ok(w.post({ type: 'goal', name: 'Water Consumption', delta: 0.5 }).ok);
+assert.ok(w.post({ type: 'goal', name: 'Water Consumption', delta: -0.5 }).ok);
+assert.ok(w.post({ type: 'goal', name: 'Quiet Time & Reflection (30m)', delta: 1 }).ok);
 assert.ok(w.post({ type: 'goal', name: 'Daily Reading (1/mo)', delta: 1 }).ok);
-assert.strictEqual(w.tab('HABITS').getLastRow(), 3); // header + 2 quest rows
+assert.strictEqual(w.tab('HABITS').getLastRow(), 4); // header + 3 quest rows
 const qt = w.today();
 assert.ok(qt.timetables.indexOf('HABITS') < 0);
-assert.ok(qt.quests && qt.quests.items.length === 8);
-assert.strictEqual(qt.quests.items[7].ytd, 1);
-assert.strictEqual(qt.quests.items.find(x => x.name === 'Water Consumption').cur, 1);
+assert.ok(qt.quests && qt.quests.items.length === 9);
+assert.strictEqual(qt.quests.items[8].ytd, 1);
+assert.strictEqual(qt.quests.items.find(x => x.name === 'Water Consumption').cur, 0.5);
+assert.strictEqual(qt.quests.items.find(x => x.name === 'Quiet Time & Reflection (30m)').hit, true);
 assert.strictEqual(qt.quests.items.find(x => x.name === 'Daily Reading (1/mo)').hit, true);
 
 // 2h Wasted triggers Penalty + webhook + email; 30m focus stays active; 60m focus clears + clear webhook
@@ -574,9 +576,9 @@ assert.strictEqual(w.fetches.length, 2);
 assert.strictEqual(w.fetches[1].url, 'https://example.com/clear');
 assert.strictEqual(w.fetches[1].payload.event, 'penalty_clear');
 
-// resetGoals replaces GOALS cleanly with the 7 default quests
+// resetGoals replaces GOALS cleanly with the 8 default quests
 w.gs.resetGoals();
-assert.strictEqual(w.tab('GOALS').getLastRow(), 8);
+assert.strictEqual(w.tab('GOALS').getLastRow(), 9);
 
 // setupYear clears any leftover prior-year PENALTY property
 w = world();

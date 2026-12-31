@@ -696,12 +696,13 @@ function renderQuests(q) {
       btn.onclick = () => sendGoal(btn, it.name, done ? -1 : 1);
       val.append(btn);
     } else if (it.type === 'count' && it.daily > 1) {
+      const step = /^l$/i.test(it.unit) ? 0.5 : 1;
       val.append(el('span', qfmt(it.cur, it.unit) + ' / ' + qfmt(it.daily, it.unit)));
       const btns = el('span', '', 'qbtns');
-      const minus = el('button', '−'), plus = el('button', '+1');
+      const minus = el('button', '−'), plus = el('button', '+' + step);
       minus.type = plus.type = 'button'; minus.disabled = it.cur <= 0;
-      minus.onclick = () => sendGoal(minus, it.name, -1);
-      plus.onclick = () => sendGoal(plus, it.name, 1);
+      minus.onclick = () => sendGoal(minus, it.name, -step);
+      plus.onclick = () => sendGoal(plus, it.name, step);
       btns.append(minus, plus); val.append(btns);
     } else {
       val.textContent = qfmt(it.cur, it.unit) + ' / ' + (cap ? '≤ ' : '') + qfmt(it.daily, it.unit);

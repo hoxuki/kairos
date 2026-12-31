@@ -32,14 +32,15 @@ var GOALS_SHEET = 'GOALS'; // optional; created by setupGoals() or setupYear()
 var HABITS_SHEET = 'HABITS'; // created automatically for daily count/check-in quests
 var PENALTY_WASTE_H = 1; // trigger Penalty when Wasted hours today exceed this (2+ h)
 var PENALTY_RECOVERY_MIN = 60; // minutes of focus work (codes 1-3) required to clear Penalty
-var DEFAULT_GOALS = [ // 7 daily quests; edit freely in the GOALS tab
+var DEFAULT_GOALS = [ // daily quests; edit freely in the GOALS tab
   ['Daily Exercise', 'hours', '4', 1, 365, 'h', ''],
-  ['Quiet Time & Reflection', 'hours', '5', 1, 365, 'h', ''],
+  ['Quiet Time & Reflection (30m)', 'count', '', 1, 365, 'd', ''],
   ['Daily Reading (1/mo)', 'count', '', 1, 365, 'd', ''],
+  ['Self Improvement / Learning', 'hours', '2,3', 1, 365, 'h', ''],
+  ['Zero Wasted Time', 'max_hours', '9', 0, 100, 'h', ''],
   ['7h Uninterrupted Rest', 'hours', '0', 7, 2555, 'h', ''],
-  ['Water Consumption', 'count', '', 8, 2920, 'cups', ''],
-  ['Daily Budget', 'spend', '', 25, 9000, 'S$', ''],
-  ['Zero Wasted Time', 'max_hours', '9', 0, 100, 'h', '']
+  ['Water Consumption', 'count', '', 2.5, 912.5, 'L', ''],
+  ['Daily Budget', 'spend', '', 25, 9000, 'S$', '']
 ];
 var DBS_SENDERS = ['ibanking.alert@dbs.com', 'paylah.alert@dbs.com']; // check the From: address of a DBS alert in your inbox and fix if different
 var GRAB_SENDER = 'no-reply@grab.com'; // e-receipts
@@ -518,7 +519,7 @@ function _handle(d, props) {
     var gsh = _ss().getSheetByName(GOALS_SHEET);
     if (!gsh) return bad('no goals tab');
     var gname = _str(d.name, 100), delta = Number(d.delta);
-    if (!gname || !isFinite(delta) || delta % 1 !== 0) return bad('bad goal update');
+    if (!gname || !isFinite(delta) || delta === 0 || Math.abs(delta) > 1000) return bad('bad goal update');
     var grow = parseGoalRows(gsh.getDataRange().getValues()).filter(function (g) { return (g.type === 'check' || g.type === 'count') && g.name === gname; })[0];
     if (!grow) return bad('no such goal');
     if (grow.type === 'count') {
@@ -545,6 +546,7 @@ function _handle(d, props) {
       SpreadsheetApp.flush();
       return _view(s);
     }
+    if (delta % 1 !== 0) return bad('bad goal update');
     var nextDone = Math.max(0, grow.done + delta);
     gsh.getRange(grow.row, 7).setValue(nextDone);
     SpreadsheetApp.flush();

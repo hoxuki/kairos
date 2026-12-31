@@ -380,7 +380,7 @@ It worked if `A7:A18` shows the twelve months of the year and no cell shows an e
 
 ## Quests and Penalties
 
-1. Run `setupGoals` in the Apps Script toolbar (or `setupYear`, which calls it automatically) to create the `GOALS` tab with the 7 daily quests. It never overwrites an existing `GOALS` tab. To replace an existing `GOALS` tab with the latest defaults, run `resetGoals`.
+1. Run `setupGoals` in the Apps Script toolbar (or `setupYear`, which calls it automatically) to create the `GOALS` tab with the default daily quests. It never overwrites an existing `GOALS` tab. To replace an existing `GOALS` tab with the latest defaults, run `resetGoals`.
 2. Edit the rows in `GOALS` freely to match your targets (`TYPE`: `hours`, `max_hours`, `spend`, `count`, or `check`; `CODES`: comma-separated activity codes `0`–`9`; `DAILY` and `ANNUAL` targets). Daily `count` quests (like Water Consumption and Daily Reading) are logged straight from the **Today** tab and saved to the `HABITS` tab.
 
 The web app shows a single **Quests** card with **Today** (daily checklist with 1-tap `Mark`/`Done` check-ins and `+1`/`−` counters) and **Year** (annual progress bars with an expected-pace marker and expandable per-quest 28-day consistency strip and 12-month consistency bars).
@@ -514,7 +514,7 @@ Send a GET to your `/exec` URL with `token` in the query to read the current act
 | `undo`, `restore` | `id`: an expense among the last 500 |
 | `recat` | `id`: an expense among the last 500, `category`: one of the six categories |
 | `timetable` | `name`: a timetable tab, or empty for none |
-| `goal` | `name`: a `check` or `count` quest in `GOALS`, `delta`: whole-number change (e.g. `1` or `-1`) |
+| `goal` | `name`: a `check` or `count` quest in `GOALS`, `delta`: change (e.g. `1`/`-1`, or `0.5`/`-0.5` for decimal `count` quests; whole numbers only for `check`) |
 
 Add `"today": true` to any of them to get today's summary in the reply.
 
