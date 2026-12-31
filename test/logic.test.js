@@ -167,6 +167,7 @@ const qDays = [
   dayObj('2027-01-04', c({ 1: 6 }), 10, true, { 'Water Consumption': 8, 'Daily Reading (1/mo)': 1 }), // today cleared
 ];
 const qp = questProgress(goals, qDays, '2027-01-04', 365);
+assert.strictEqual(qp.year, 2027);
 assert.strictEqual(qp.dayOfYear, 4);
 assert.strictEqual(qp.items[0].ytd, 20); // 6+5+3+6
 assert.strictEqual(qp.items[0].onPace, true); // expected 20

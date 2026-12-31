@@ -578,4 +578,10 @@ assert.strictEqual(w.fetches[1].payload.event, 'penalty_clear');
 w.gs.resetGoals();
 assert.strictEqual(w.tab('GOALS').getLastRow(), 8);
 
+// setupYear clears any leftover prior-year PENALTY property
+w = world();
+w.props.set('PENALTY', JSON.stringify({ active: true, reason: 'old year' }));
+w.gs.setupYear(2028);
+assert.strictEqual(w.props.get('PENALTY'), '');
+
 console.log('all glue tests passed');

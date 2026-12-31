@@ -161,8 +161,7 @@
   #settingsForm { display:grid; gap:12px; }
   #settingsForm input { display:block; width:100%; margin-top:4px; background:var(--bg); }
 
-  #status { position:fixed; z-index:1; left:50%; bottom:calc(12px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px); margin:0; padding:8px 16px; background:var(--line); border:1px solid #3a4150; border-radius:24px; font-size:.875rem; overflow-wrap:anywhere; pointer-events:none; }
-  #status { transition:opacity .2s; }
+  #status { position:fixed; z-index:1; left:50%; bottom:calc(12px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px); margin:0; padding:8px 16px; background:var(--line); border:1px solid #3a4150; border-radius:24px; font-size:.875rem; overflow-wrap:anywhere; pointer-events:none; transition:opacity .2s; }
   #status:empty { opacity:0; }
   #status.err { color:var(--bad); border-color:var(--bad); }
   .busy { position:relative; }
@@ -213,7 +212,7 @@
 <div id="drift" role="alert" hidden></div>
 <section id="penalty" role="alert" hidden>
   <div class="pen-top">
-    <span class="pen-left"><strong>Penalty active</strong> <span id="penCount" class="small"></span><span id="penSep" class="small"> · </span><span id="penReason" class="small"></span></span>
+    <span class="pen-left"><strong>Penalty active</strong> <span id="penCount" class="small"></span><span class="small"> · </span><span id="penReason" class="small"></span></span>
     <span id="penProg"></span>
   </div>
   <div class="pbar bad"><i id="penBar"></i></div>
@@ -260,7 +259,7 @@
     <h2>Quests</h2>
     <div class="qtabs" role="tablist" aria-label="Quest view">
       <button id="qtabToday" type="button" role="tab" aria-selected="true" aria-controls="questToday">Today</button>
-      <button id="qtabYear" type="button" role="tab" aria-selected="false" aria-controls="questYear">2027</button>
+      <button id="qtabYear" type="button" role="tab" aria-selected="false" aria-controls="questYear">Year</button>
     </div>
   </div>
   <div id="questToday" role="tabpanel" aria-labelledby="qtabToday">
@@ -659,11 +658,23 @@ function syncQuestTabs(hasDaily) {
 }
 $('qtabToday').onclick = () => { questTab = 'today'; syncQuestTabs(true); };
 $('qtabYear').onclick = () => { questTab = 'year'; syncQuestTabs(!$('qtabToday').hidden); };
+async function sendGoal(btn, name, delta) {
+  const group = btn.parentElement && btn.parentElement.classList.contains('qbtns') ? [...btn.parentElement.querySelectorAll('button')] : [btn];
+  const was = group.map(b => b.disabled);
+  group.forEach(b => { b.disabled = true; });
+  try {
+    const ok = await post({ type: 'goal', name, delta });
+    if (!ok) group.forEach((b, i) => { b.disabled = was[i]; });
+  } catch (e) {
+    group.forEach((b, i) => { b.disabled = was[i]; });
+  }
+}
 function renderQuests(q) {
   const hasItems = !!(q && q.items && q.items.length);
   const hasDaily = !!(q && q.daily && q.daily.total);
   $('questSec').hidden = !hasItems;
   if (!hasItems) return;
+  $('qtabYear').textContent = String(q.year || new Date().getFullYear());
   syncQuestTabs(hasDaily);
   const qfmt = (v, unit) => unit === 'S$' ? 'S$' + Number(v).toFixed(v % 1 ? 2 : 0) : Number(v).toFixed(v % 1 ? 1 : 0) + (unit ? ' ' + unit : '');
   const dList = $('dailyList'); dList.textContent = '';
@@ -682,15 +693,15 @@ function renderQuests(q) {
       const done = it.cur >= 1;
       const btn = el('button', done ? 'Done' : 'Mark', 'qcheck' + (done ? ' on' : ''));
       btn.type = 'button';
-      btn.onclick = () => post({ type: 'goal', name: it.name, delta: done ? -1 : 1 });
+      btn.onclick = () => sendGoal(btn, it.name, done ? -1 : 1);
       val.append(btn);
     } else if (it.type === 'count' && it.daily > 1) {
       val.append(el('span', qfmt(it.cur, it.unit) + ' / ' + qfmt(it.daily, it.unit)));
       const btns = el('span', '', 'qbtns');
       const minus = el('button', '−'), plus = el('button', '+1');
       minus.type = plus.type = 'button'; minus.disabled = it.cur <= 0;
-      minus.onclick = () => post({ type: 'goal', name: it.name, delta: -1 });
-      plus.onclick = () => post({ type: 'goal', name: it.name, delta: 1 });
+      minus.onclick = () => sendGoal(minus, it.name, -1);
+      plus.onclick = () => sendGoal(plus, it.name, 1);
       btns.append(minus, plus); val.append(btns);
     } else {
       val.textContent = qfmt(it.cur, it.unit) + ' / ' + (cap ? '≤ ' : '') + qfmt(it.daily, it.unit);
@@ -726,8 +737,8 @@ function renderQuests(q) {
       const btns = el('span', '', 'qbtns');
       const minus = el('button', '−'), plus = el('button', '+1');
       minus.type = plus.type = 'button'; minus.disabled = it.ytd <= 0;
-      minus.onclick = e => { e.stopPropagation(); post({ type: 'goal', name: it.name, delta: -1 }); };
-      plus.onclick = e => { e.stopPropagation(); post({ type: 'goal', name: it.name, delta: 1 }); };
+      minus.onclick = e => { e.stopPropagation(); sendGoal(minus, it.name, -1); };
+      plus.onclick = e => { e.stopPropagation(); sendGoal(plus, it.name, 1); };
       btns.append(minus, plus); right.append(btns);
     }
     top.append(nm, right);

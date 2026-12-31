@@ -32,7 +32,7 @@ var GOALS_SHEET = 'GOALS'; // optional; created by setupGoals() or setupYear()
 var HABITS_SHEET = 'HABITS'; // created automatically for daily count/check-in quests
 var PENALTY_WASTE_H = 1; // trigger Penalty when Wasted hours today exceed this (2+ h)
 var PENALTY_RECOVERY_MIN = 60; // minutes of focus work (codes 1-3) required to clear Penalty
-var DEFAULT_GOALS = [ // 7 daily 2027 quests; edit freely in the GOALS tab
+var DEFAULT_GOALS = [ // 7 daily quests; edit freely in the GOALS tab
   ['Daily Exercise', 'hours', '4', 1, 365, 'h', ''],
   ['Quiet Time & Reflection', 'hours', '5', 1, 365, 'h', ''],
   ['Daily Reading (1/mo)', 'count', '', 1, 365, 'd', ''],
@@ -330,7 +330,7 @@ function questProgress(goals, days, todayIso, yearDays) {
   return {
     items: items,
     daily: { done: dailyDone, total: dailyGoals.length, cleared: todayCleared, streak: streak, yesterdayFailed: yesterdayFailed, yesterdayIso: yesterdayIso, todayWasted: (todayDay.counts && todayDay.counts[9]) || 0 },
-    dayOfYear: dayOfYear, yearDays: yearDays, paceFrac: paceFrac
+    year: y, dayOfYear: dayOfYear, yearDays: yearDays, paceFrac: paceFrac
   };
 }
 
@@ -451,7 +451,7 @@ function doGet(e) {
     var penPub = _penaltyPublic(pen, pen.active ? recoveryMinutes(_events(pen.since), pen.since, Date.now()) : 0);
     var v = _view(_load(props.STATE || null), penPub);
     if (p.today === '1') {
-      v.today = _today(props.TIMETABLE || '');
+      v.today = _today(props.TIMETABLE || '', props);
       if (v.today.penalty) v.penalty = v.today.penalty;
     }
     return _out(v);
@@ -470,7 +470,7 @@ function doPost(e) {
     var res = _handle(d, props);
     lock.releaseLock(); locked = false;
     // saves the page a second request; the change is stored by now, so a failure here must not look like a failed save
-    if (res.ok && d.today === true) try { res.today = _today(props.TIMETABLE || ''); if (res.today.penalty) res.penalty = res.today.penalty; } catch (x) { console.error(x); }
+    if (res.ok && d.today === true) try { res.today = _today(props.TIMETABLE || '', props); if (res.today.penalty) res.penalty = res.today.penalty; } catch (x) { console.error(x); }
     return _out(res);
   } catch (x) {
     return _out(_retry(x));
@@ -986,7 +986,7 @@ function _questsSnapshot(nowMs, timeRow, expRow) {
   return questProgress(goals, days, todayIso, yDays);
 }
 
-function _today(name) {
+function _today(name, props) {
   var now = new Date(), time = _day(_sheet(TIME_SHEET), now, 25), exp = _day(_sheet(EXP_SHEET), now, 7);
   var timeRow = time ? time.values.slice(1) : new Array(24).fill('');
   var expRow = exp ? exp.values.slice(1) : new Array(6).fill('');
@@ -998,10 +998,11 @@ function _today(name) {
   var plan = (name && _planToday(name)) || { codes: null, labels: null }, sum = daySummary(hours, plan.codes);
   var spent = _parseExpRow(expRow);
   var quests = null, penalty = null;
-  if (_ss().getSheetByName(GOALS_SHEET) || _penaltyRaw(_props().getProperty('PENALTY')).active) {
+  props = props || _props().getProperties();
+  var pen = _penaltyRaw(props.PENALTY);
+  if (_ss().getSheetByName(GOALS_SHEET) || pen.active) {
     try {
       quests = _questsSnapshot(now.getTime(), timeRow, expRow);
-      var props = _props().getProperties(), pen = _penaltyRaw(props.PENALTY);
       penalty = _penaltyPublic(pen, pen.active ? recoveryMinutes(_events(pen.since), pen.since, now.getTime()) : 0);
     } catch (x) { console.error(x); }
   }
@@ -1099,7 +1100,7 @@ function resetGoals() {
   } finally { lock.releaseLock(); }
 }
 
-// Creates the GOALS tab with starter 2027 quests without touching existing data.
+// Creates the GOALS tab with default daily quests without touching existing data.
 function setupGoals() {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);

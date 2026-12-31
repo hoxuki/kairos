@@ -18,7 +18,7 @@ The web page and the dashboard, with made-up data.
 ## Contents
 
 - **Start:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Setup](#setup)
-- **Use:** [Using it](#using-it) · [Activity codes](#activity-codes) · [Bank alert emails](#bank-alert-emails) · [Timetables](#timetables) · [Dashboard](#dashboard)
+- **Use:** [Using it](#using-it) · [Activity codes](#activity-codes) · [Bank alert emails](#bank-alert-emails) · [Timetables](#timetables) · [Dashboard](#dashboard) · [Quests and Penalties](#quests-and-penalties)
 - **Look up:** [Spreadsheet reference](#spreadsheet-reference) · [Customising](#customising) · [Upkeep](#upkeep) · [Troubleshooting](#troubleshooting) · [Limits](#limits)
 - **Background:** [Why "Kairos"](#why-kairos) · [Privacy and security](#privacy-and-security) · [API](#api) · [Development](#development) · [Licence](#licence)
 
@@ -185,6 +185,7 @@ It worked if the top of the page shows the activity you tapped, today's row in `
 - [Import DBS bank alerts](#bank-alert-emails).
 - [Add a timetable](#timetables).
 - [Add the dashboard](#dashboard).
+- [Set up daily quests and penalties](#quests-and-penalties).
 
 ## Using it
 
@@ -377,12 +378,12 @@ Rows 20 to 35, and from row 52 down, are free for the charts. Colours and border
 
 It worked if `A7:A18` shows the twelve months of the year and no cell shows an error. If the pasted formulas show errors, check the **Locale** from [step 2](#2-create-the-spreadsheet).
 
-## 2027 Quests and Penalties
+## Quests and Penalties
 
 1. Run `setupGoals` in the Apps Script toolbar (or `setupYear`, which calls it automatically) to create the `GOALS` tab with the 7 daily quests. It never overwrites an existing `GOALS` tab. To replace an existing `GOALS` tab with the latest defaults, run `resetGoals`.
 2. Edit the rows in `GOALS` freely to match your targets (`TYPE`: `hours`, `max_hours`, `spend`, `count`, or `check`; `CODES`: comma-separated activity codes `0`–`9`; `DAILY` and `ANNUAL` targets). Daily `count` quests (like Water Consumption and Daily Reading) are logged straight from the **Today** tab and saved to the `HABITS` tab.
 
-The web app shows a single **Quests** card with **Today** (daily checklist with 1-tap `Mark`/`Done` check-ins and `+1`/`−` counters) and **2027** (annual progress bars with an expected-pace marker and expandable per-quest 28-day consistency strip and 12-month consistency bars).
+The web app shows a single **Quests** card with **Today** (daily checklist with 1-tap `Mark`/`Done` check-ins and `+1`/`−` counters) and **Year** (annual progress bars with an expected-pace marker and expandable per-quest 28-day consistency strip and 12-month consistency bars).
 
 ### Hardcore Penalty & Real-Life App Blocking
 
@@ -419,7 +420,7 @@ To enforce real-life consequences, add any of these optional properties under **
 | `DASHBOARD` | you (formulas) | see [Dashboard](#dashboard) |
 | timetable tabs | you | see [Timetables](#timetables) |
 
-`LOG` and `EXPENSE LOG` create themselves on first use. Don't rename the tabs or move the columns unless you change the constants at the top of `Code.gs`. The dashboard formulas use the tab names too.
+`LOG`, `EXPENSE LOG` and `HABITS` create themselves on first use. Don't rename the tabs or move the columns unless you change the constants at the top of `Code.gs`. The dashboard formulas use the tab names too.
 
 In `LOG`, base is what you tapped, override is 9 while the focus check sees a phone, and effective is the one that counts. The note `offline` marks a tap that arrived late, or whose start you moved back. The note `auto` marks one that KAIROS put in for you.
 
@@ -435,7 +436,8 @@ The script keeps its own state under **Project Settings > Script Properties**: `
 | Timetable words | `PLAN_WORDS` in `Code.gs` |
 | The 12-hour limit | `STALE_H` in `Code.gs`. The page also says 12 hours in one of its messages |
 | The hour by which a night without a tap counts as Sleep | `NIGHT_END` in `Code.gs` |
-| Tab names | `TIME_SHEET`, `EXP_SHEET`, `LOG_SHEET`, `LEDGER_SHEET`, `DASH_SHEET` in `Code.gs` |
+| Tab names | `TIME_SHEET`, `EXP_SHEET`, `LOG_SHEET`, `LEDGER_SHEET`, `DASH_SHEET`, `GOALS_SHEET`, `HABITS_SHEET` in `Code.gs` |
+| Penalty thresholds | `PENALTY_WASTE_H` and `PENALTY_RECOVERY_MIN` in `Code.gs` |
 | Another bank | `DBS_SENDERS` and `parseDbsAlert` in `Code.gs` |
 | Grab receipts | `GRAB_SENDER` and `parseGrabReceipt` in `Code.gs` |
 | Another currency | SGD is assumed in `parseMoney`, in `_toSgd` and in the `S$` texts in `web/index.html` |
@@ -470,7 +472,7 @@ Run `setupYear` on 1 January, or by 2 January at the latest, because only yester
 
 1. Imports any pending bank emails.
 2. Copies both tracker tabs, and the dashboard as plain values, to `<tab> <year>`. It never overwrites an earlier copy.
-3. Clears the tracker tabs and writes the new dates.
+3. Ensures the `GOALS` tab exists, clears the tracker tabs, writes the new dates, clears any prior-year `PENALTY`, and re-applies colours.
 
 ### Updating
 
